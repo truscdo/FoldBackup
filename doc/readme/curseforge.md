@@ -21,10 +21,13 @@ The same JAR can be installed as a NeoForge mod or run as a standalone tool. It 
 - **Fast full rollback**: When exporting a snapshot as a Minecraft world, if a world save already exists at the target location, unchanged parts are skipped to speed up the rollback process.
 - **Archive compression**: Create high-compression full or differential archives for distribution or storage, and restore them as a Minecraft world or import them into a snapshot repository; for servers, differential archives let you transfer only the changed parts of the world so you can edit the map locally.
 
-> **Note — Difference between Snapshots and Archives**
->
-> - **Snapshots**: Frequent automatic or manual backups stored with incremental deduplication in a local repository, used for quick rollback, world export, and single-chunk recovery.
-> - **Archives**: Standalone files optimized for high compression ratios (supporting full and differential archives), suitable for off-site cold backups, cross-machine syncing, or world distribution.
+<blockquote style="border: 0 solid #2f81f7; border-width: 0 0 0 4px; border-color: #2f81f7; padding-left: 12px;">
+  <p><strong style="color: #2f81f7;">Note — Difference between Snapshots and Archives</strong></p>
+  <ul>
+    <li><strong>Snapshots</strong>: Frequent automatic or manual backups stored with incremental deduplication in a local repository, used for quick rollback, world export, and single-chunk recovery.</li>
+    <li><strong>Archives</strong>: Standalone files optimized for high compression ratios (supporting full and differential archives), suitable for off-site cold backups, cross-machine syncing, or world distribution.</li>
+  </ul>
+</blockquote>
 
 ### LRH and Linear
 
@@ -42,10 +45,8 @@ FoldBackup also introduces the LRHD format to record chunk differences in archiv
 2. Start the server and wait for the world to load and FoldBackup to initialize.
 3. In game, run the following commands with permission level 2 or higher:
 
-   ```text
-   /foldbackup backup --force
-   /foldbackup list
-   ```
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;">/foldbackup backup --force
+/foldbackup list</pre>
 
    In singleplayer, the world host can use these commands even when cheats are off. Other players joining over LAN cannot use them.
 
@@ -59,48 +60,52 @@ Even without installing the mod in game, you can create snapshots offline for an
 
 <div class="spoiler">
 
-> Before running the TUI or CLI, you must first export the bundled runtime libraries from the JAR (this design avoids dependency conflicts between the mod and the CLI), and then run the TUI or CLI (you can skip this step if you use the TUI quick-start script).
->
-> ```bash
-> # Dedicated server: foldbackups/
-> java -jar ../mods/foldbackup-<version>.jar extract
->
-> # Singleplayer: foldbackups/<world-folder-name>
-> java -jar ../../mods/foldbackup-<version>.jar extract
-> ```
->
-> By default, commands assume the current directory is the target world's repository directory (`foldbackups/` on a dedicated server, `foldbackups/<world-folder-name>` in singleplayer). If you run them from a different location, adjust the corresponding arguments.
+<p><strong>Prerequisite — Export bundled runtime libraries:</strong></p>
 
-**You must stop the server or exit the singleplayer world before creating an offline backup.**
+<p>Before running the TUI or CLI, you must first export the bundled runtime libraries from the JAR (this design avoids dependency conflicts between the mod and the CLI), and then run the TUI or CLI (you can skip this step if you use the TUI quick-start script).</p>
 
-**Create a snapshot with the CLI:**
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;"># Dedicated server: foldbackups/
+java -jar ../mods/foldbackup-‹version›.jar extract
 
-```bash
-# Create a snapshot using the default filter rules
-java -jar ../mods/foldbackup-<version>.jar snapshot create --world ../world
+# Singleplayer: foldbackups/‹world-folder-name›
+java -jar ../../mods/foldbackup-‹version›.jar extract</pre>
+
+<p>By default, commands assume the current directory is the target world's repository directory (<code>foldbackups/</code> on a dedicated server, <code>foldbackups/‹world-folder-name›</code> in singleplayer). If you run them from a different location, adjust the corresponding arguments.</p>
+
+<p><strong>You must stop the server or exit the singleplayer world before creating an offline backup.</strong></p>
+
+<p><strong>Create a snapshot with the CLI:</strong></p>
+
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;"># Create a snapshot using the default filter rules
+java -jar ../mods/foldbackup-‹version›.jar snapshot create --world ../world
 
 # Append extra exclude rules (quote patterns containing * or ** in your shell to prevent premature expansion)
-java -jar ../mods/foldbackup-<version>.jar snapshot create --world ../world \
+java -jar ../mods/foldbackup-‹version›.jar snapshot create --world ../world \
   --exclude "**/DistantHorizons.sqlite" \
-  --exclude "cache/"
-```
+  --exclude "cache/"</pre>
 
-- `--world <directory>`: Required; points to the root directory of the world save.
-- `--exclude <glob>`: Optional and repeatable; appends exclude patterns on top of the default filter rules.
+<ul>
+  <li><code>--world ‹directory›</code>: Required; points to the root directory of the world save.</li>
+  <li><code>--exclude ‹glob›</code>: Optional and repeatable; appends exclude patterns on top of the default filter rules.</li>
+</ul>
 
-**Create a snapshot with the TUI:**
+<p><strong>Create a snapshot with the TUI:</strong></p>
 
-Run `java -jar ../mods/foldbackup-<version>.jar tui` (or the launcher script) in the repository directory, select **`6. Create snapshot from world`**, and follow the prompts:
+<p>Run <code>java -jar ../mods/foldbackup-‹version›.jar tui</code> (or the launcher script) in the repository directory, select <strong><code>6. Create snapshot from world</code></strong>, and follow the prompts:</p>
 
-1. **World directory**: Enter the path to the world save root directory (press Enter to return to the main menu).
-2. **Extra exclude rules**: The screen lists the default protection rules first; to append more, enter multiple comma-separated patterns on a single line (`{a,b}` is supported, e.g., `**/DistantHorizons.sqlite, cache/`). Press Enter to add none, or enter `0` to go back; invalid rules prompt you to re-enter in place.
-3. **Thread count**: Enter a positive integer, press Enter to choose automatically, or enter `0` to go back.
+<ol>
+  <li><strong>World directory</strong>: Enter the path to the world save root directory (press Enter to return to the main menu).</li>
+  <li><strong>Extra exclude rules</strong>: The screen lists the default protection rules first; to append more, enter multiple comma-separated patterns on a single line (<code>{a,b}</code> is supported, e.g., <code>**/DistantHorizons.sqlite, cache/</code>). Press Enter to add none, or enter <code>0</code> to go back; invalid rules prompt you to re-enter in place.</li>
+  <li><strong>Thread count</strong>: Enter a positive integer, press Enter to choose automatically, or enter <code>0</code> to go back.</li>
+</ol>
 
-**File filter rules:**
+<p><strong>File filter rules:</strong></p>
 
-- Offline snapshot creation always keeps 4 core default rules: `**/session.lock`, `**/backups`, `**/.backups`, and `**/*.wip` (unlike the mod's default configuration, offline mode does not exclude `**/DistantHorizons.sqlite` by default; append it manually as shown above if needed).
-- Patterns match paths relative to the world directory using `/` as the separator and **must not start with `/`** (for example, write `backups/` instead of `/backups/`); `*`, `**`, `?`, `[...]`, and `{a,b}` are supported.
-- Matching a directory skips its entire subtree; a pattern ending with `/` (such as `cache/`) matches directories only, not files with the same name. Empty rules, leading `/`, or invalid glob syntax abort immediately with an error.
+<ul>
+  <li>Offline snapshot creation always keeps 4 core default rules: <code>**/session.lock</code>, <code>**/backups</code>, <code>**/.backups</code>, and <code>**/*.wip</code> (unlike the mod's default configuration, offline mode does not exclude <code>**/DistantHorizons.sqlite</code> by default; append it manually as shown above if needed).</li>
+  <li>Patterns match paths relative to the world directory using <code>/</code> as the separator and <strong>must not start with <code>/</code></strong> (for example, write <code>backups/</code> instead of <code>/backups/</code>); <code>*</code>, <code>**</code>, <code>?</code>, <code>[...]</code>, and <code>{a,b}</code> are supported.</li>
+  <li>Matching a directory skips its entire subtree; a pattern ending with <code>/</code> (such as <code>cache/</code>) matches directories only, not files with the same name. Empty rules, leading <code>/</code>, or invalid glob syntax abort immediately with an error.</li>
+</ul>
 
 </div>
 
@@ -112,8 +117,7 @@ If you prefer a launcher, save one of the scripts below into the repository dire
 
 <div class="spoiler">
 
-```bat
-@echo off
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;">@echo off
 setlocal DisableDelayedExpansion
 set "SCRIPT_DIR=%~dp0"
 set "JAR="
@@ -141,8 +145,7 @@ if defined JAR exit /b 0
 if exist "%~1\foldbackup.jar" set "JAR=%~1\foldbackup.jar"
 if defined JAR exit /b 0
 for %%f in ("%~1\foldbackup-*.jar") do if not defined JAR if exist "%%~ff" set "JAR=%%~ff"
-exit /b 0
-```
+exit /b 0</pre>
 
 </div>
 
@@ -150,8 +153,7 @@ exit /b 0
 
 <div class="spoiler">
 
-```sh
-#!/bin/sh
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;">#!/bin/sh
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 JAR=
 for dir in "$SCRIPT_DIR" "$SCRIPT_DIR/../mods" "$SCRIPT_DIR/../../mods"; do
@@ -177,8 +179,7 @@ java -jar "$JAR" extract --output "$SCRIPT_DIR/.foldbackup-cli" || {
     echo "Error: failed to export bundled libraries (read-only repository directory?)." >&2
     exit 1
 }
-exec java -jar "$JAR" tui --snapshot-root "$SCRIPT_DIR" --archive-root "$SCRIPT_DIR" --lib "$SCRIPT_DIR/.foldbackup-cli"
-```
+exec java -jar "$JAR" tui --snapshot-root "$SCRIPT_DIR" --archive-root "$SCRIPT_DIR" --lib "$SCRIPT_DIR/.foldbackup-cli"</pre>
 
 </div>
 
@@ -194,35 +195,31 @@ To roll back a chunk in game, use `/foldbackup rollback chunk from <snapshot-id>
 
 <div class="spoiler">
 
-> Before running the TUI or CLI, you must first export the bundled runtime libraries from the JAR (this design avoids dependency conflicts between the mod and the CLI), and then run the TUI or CLI (you can skip this step if you use the TUI quick-start script).
->
-> ```bash
-> # Dedicated server: foldbackups/
-> java -jar ../mods/foldbackup-<version>.jar extract
->
-> # Singleplayer: foldbackups/<world-folder-name>
-> java -jar ../../mods/foldbackup-<version>.jar extract
-> ```
->
-> By default, commands assume the current directory is the target world's repository directory (`foldbackups/` on a dedicated server, `foldbackups/<world-folder-name>` in singleplayer). If you run them from a different location, adjust the corresponding arguments.
+<p><strong>Prerequisite — Export bundled runtime libraries:</strong></p>
 
-**Stop the server before performing an offline rollback.**
+<p>Before running the TUI or CLI, you must first export the bundled runtime libraries from the JAR (this design avoids dependency conflicts between the mod and the CLI), and then run the TUI or CLI (you can skip this step if you use the TUI quick-start script).</p>
 
-List the snapshots:
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;"># Dedicated server: foldbackups/
+java -jar ../mods/foldbackup-‹version›.jar extract
 
-```bash
-java -jar ../mods/foldbackup-<version>.jar snapshot list
-```
+# Singleplayer: foldbackups/‹world-folder-name›
+java -jar ../../mods/foldbackup-‹version›.jar extract</pre>
 
-Copy the target snapshot ID from the list, then roll back the chunk. The following command restores chunk `[x, z]` in the Overworld directory `world` to its state in that snapshot:
+<p>By default, commands assume the current directory is the target world's repository directory (<code>foldbackups/</code> on a dedicated server, <code>foldbackups/‹world-folder-name›</code> in singleplayer). If you run them from a different location, adjust the corresponding arguments.</p>
 
-```bash
-java -jar ../mods/foldbackup-<version>.jar snapshot rollback <snapshot-id> --world ../world --chunk <chunk-x> <chunk-z> [--scope <all|blocks|entities>]
-```
+<p><strong>Stop the server before performing an offline rollback.</strong></p>
 
-`--world` points to the target dimension directory: use the world root for the Overworld, `../world/DIM-1` for the Nether, `../world/DIM1` for the End, or the corresponding `dimensions/<namespace>/<path>` directory for a custom dimension. `--chunk` takes signed integer chunk coordinates, not block coordinates. `--scope` defaults to `all`, or can be set to `blocks` (terrain, block entities, and POI only) or `entities` (entities only). The CLI asks for confirmation before proceeding; append `--yes` to skip the prompt.
+<p>List the snapshots:</p>
 
-By default, the CLI restores the target chunk's terrain, block entities, recoverable entity data, and that chunk's points of interest exactly as recorded in the snapshot, including ticket occupancy. It does not restore player data or world-level configuration.
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;">java -jar ../mods/foldbackup-‹version›.jar snapshot list</pre>
+
+<p>Copy the target snapshot ID from the list, then roll back the chunk. The following command restores chunk <code>[x, z]</code> in the Overworld directory <code>world</code> to its state in that snapshot:</p>
+
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;">java -jar ../mods/foldbackup-‹version›.jar snapshot rollback ‹snapshot-id› --world ../world --chunk ‹chunk-x› ‹chunk-z› [--scope ‹all|blocks|entities›]</pre>
+
+<p><code>--world</code> points to the target dimension directory: use the world root for the Overworld, <code>../world/DIM-1</code> for the Nether, <code>../world/DIM1</code> for the End, or the corresponding <code>dimensions/‹namespace›/‹path›</code> directory for a custom dimension. <code>--chunk</code> takes signed integer chunk coordinates, not block coordinates. <code>--scope</code> defaults to <code>all</code>, or can be set to <code>blocks</code> (terrain, block entities, and POI only) or <code>entities</code> (entities only). The CLI asks for confirmation before proceeding; append <code>--yes</code> to skip the prompt.</p>
+
+<p>By default, the CLI restores the target chunk's terrain, block entities, recoverable entity data, and that chunk's points of interest exactly as recorded in the snapshot, including ticket occupancy. It does not restore player data or world-level configuration.</p>
 
 </div>
 
@@ -230,29 +227,31 @@ By default, the CLI restores the target chunk's terrain, block entities, recover
 
 Due to performance reasons, in-game full world rollback is not currently supported, but you can restore an entire world using the TUI or CLI.
 
-> Before running the TUI or CLI, you must first export the bundled runtime libraries from the JAR (this design avoids dependency conflicts between the mod and the CLI), and then run the TUI or CLI (you can skip this step if you use the TUI quick-start script).
->
-> ```bash
-> # Dedicated server: foldbackups/
-> java -jar ../mods/foldbackup-<version>.jar extract
->
-> # Singleplayer: foldbackups/<world-folder-name>
-> java -jar ../../mods/foldbackup-<version>.jar extract
-> ```
->
-> By default, commands assume the current directory is the target world's repository directory (`foldbackups/` on a dedicated server, `foldbackups/<world-folder-name>` in singleplayer). If you run them from a different location, adjust the corresponding arguments.
+**Prerequisite — Export bundled runtime libraries:**
 
-```bash
-# Dedicated server: foldbackups/
-java -jar ../mods/foldbackup-<version>.jar tui
+Before running the TUI or CLI, you must first export the bundled runtime libraries from the JAR (this design avoids dependency conflicts between the mod and the CLI), and then run the TUI or CLI (you can skip this step if you use the TUI quick-start script).
 
-# Singleplayer: foldbackups/<world-folder-name>
-java -jar ../../mods/foldbackup-<version>.jar tui
-```
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;"># Dedicated server: foldbackups/
+java -jar ../mods/foldbackup-&lt;version&gt;.jar extract
+
+# Singleplayer: foldbackups/&lt;world-folder-name&gt;
+java -jar ../../mods/foldbackup-&lt;version&gt;.jar extract</pre>
+
+By default, commands assume the current directory is the target world's repository directory (`foldbackups/` on a dedicated server, `foldbackups/<world-folder-name>` in singleplayer). If you run them from a different location, adjust the corresponding arguments.
+
+Start the TUI:
+
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;"># Dedicated server: foldbackups/
+java -jar ../mods/foldbackup-&lt;version&gt;.jar tui
+
+# Singleplayer: foldbackups/&lt;world-folder-name&gt;
+java -jar ../../mods/foldbackup-&lt;version&gt;.jar tui</pre>
 
 In the menu, select "2. Export world files" and follow the prompts to choose a snapshot, a directory or a ZIP, and the output path. Press Enter to accept the default path (`world-export/<snapshot-id>`, or the same name with `.zip` for a ZIP).
 
-> **Important**: **Stop the server first** before exporting into an active world directory to restore it.
+<blockquote style="border: 0 solid #a371f7; border-width: 0 0 0 4px; border-color: #a371f7; padding-left: 12px;">
+  <p><strong style="color: #a371f7;">Important — Stop the server first</strong> before exporting into an active world directory to restore it.</p>
+</blockquote>
 
 For a directory export, the target can be an existing game save: FoldBackup updates only the files that differ from the snapshot and skips identical files. A check is performed before exporting; after the check, choose "1 = overwrite" to keep files in the target that the snapshot does not contain, or "2 = delete extra" to remove them so the target matches the snapshot exactly. The thread-count prompt can be accepted with Enter.
 
@@ -279,36 +278,72 @@ The archive format is independent of the Minecraft version. You can use the CLI 
 | `/foldbackup list [page]` | List snapshots (10 per page) with repository space summary (unique, shared, and cumulative reclaimable space) |
 | `/foldbackup status` | Show task status |
 | `/foldbackup info <snapshot-id>` | Show snapshot details and current unique/shared space breakdown |
-| `/foldbackup delete [--dry-run] <id1> [id2 ...]` | Delete one or more snapshots, or estimate reclaimed space with `--dry-run` |
+| `/foldbackup delete [--dry-run]`<br>`<id1> [id2 ...]` | Delete one or more snapshots, or estimate reclaimed space with `--dry-run` |
 | `/foldbackup pin <snapshot-id>` | Pin a snapshot to protect it from automatic cleanup and manual deletion |
 | `/foldbackup unpin <snapshot-id>` | Remove pin protection from a snapshot |
-| `/foldbackup preview from <snapshot-id> [at <x> <z>]` | Preview a historical chunk in the current dimension (defaults to current chunk) |
+| `/foldbackup preview from <snapshot-id>`<br>`[at <x> <z>]` | Preview a historical chunk in the current dimension (defaults to current chunk) |
 | `/foldbackup preview exit` | End the preview |
-| `/foldbackup rollback chunk from <snapshot-id> [at <x> <z>]` | Roll back a single chunk in the current dimension (defaults to current chunk) |
-| `/foldbackup rollback chunk from <snapshot-id> in <dimension> at <x> <z>` | Roll back a single chunk in a specified dimension |
-| `/foldbackup rollback chunk blocks from <snapshot-id> [in <dimension> at <x> <z> \| at <x> <z>]` | Roll back only blocks, block entities, and POI of a chunk (preserving current entities) |
-| `/foldbackup rollback chunk entities from <snapshot-id> [in <dimension> at <x> <z> \| at <x> <z>]` | Roll back only entities of a chunk (leaving blocks and block entities untouched) |
+| `/foldbackup rollback chunk`<br>`from <snapshot-id> [at <x> <z>]` | Roll back a single chunk in the current dimension (defaults to current chunk) |
+| `/foldbackup rollback chunk`<br>`from <snapshot-id>`<br>`in <dimension> at <x> <z>` | Roll back a single chunk in a specified dimension |
+| `/foldbackup rollback chunk blocks`<br>`from <snapshot-id>`<br>`[at <x> <z>]` or `in <dimension> at <x> <z>` | Roll back only blocks, block entities, and POI of a chunk (preserving current entities) |
+| `/foldbackup rollback chunk entities`<br>`from <snapshot-id>`<br>`[at <x> <z>]` or `in <dimension> at <x> <z>` | Roll back only entities of a chunk (leaving blocks and block entities untouched) |
 
 **Snapshot list and space statistics guide & example (Mod / TUI / CLI)**:
 
 <div class="spoiler">
 
-The snapshot list is displayed **newest first**. The in-game mod displays a compact chat layout with the same English labels, while the TUI (`1. List snapshots`) and CLI (`snapshot list`) share the same full table output, with each metric corresponding one-to-one.
+<p>The snapshot list is displayed <strong>newest first</strong>. The in-game mod displays a compact chat layout with the same English labels, while the TUI (<code>1. List snapshots</code>) and CLI (<code>snapshot list</code>) share the same full table output, with each metric corresponding one-to-one.</p>
 
-| Mod | TUI / CLI | Meaning |
-| --- | --- | --- |
-| `Stored` | `Stored` | Actual repository disk usage (deduplicated data blocks + `index.db` index file) |
-| `Unique` / `Shared (All)` | `Unique` / `Shared [All]` | Space referenced by a single snapshot only / shared across multiple snapshots; `All` is baseline data referenced by every snapshot |
-| `Pinned (Unique)` | `Pinned (Unique)` | Number of pinned snapshots, plus space held exclusively by the pinned snapshot set |
-| — | `Logical (saved %)` | Total compressed snapshot size without cross-snapshot deduplication, and the space savings percentage |
-| `Size` | `Size` | Compressed size of that snapshot itself (not equal to the space freed by deleting it) |
-| `Unique` (in row) | `Unique` (column) | Space immediately freed by deleting that snapshot alone |
-| `Reclaim` / `[PIN]` | `Reclaim` / `-` | Total space freed by deleting continuously from the oldest unpinned snapshot up to the current row in automatic cleanup order (skipping `[PIN]`) |
+<table>
+  <thead>
+    <tr>
+      <th>Mod</th>
+      <th>TUI / CLI</th>
+      <th>Meaning</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Stored</code></td>
+      <td><code>Stored</code></td>
+      <td>Actual repository disk usage (deduplicated data blocks + <code>index.db</code> index file)</td>
+    </tr>
+    <tr>
+      <td><code>Unique</code> / <code>Shared (All)</code></td>
+      <td><code>Unique</code> / <code>Shared [All]</code></td>
+      <td>Space referenced by a single snapshot only / shared across multiple snapshots; <code>All</code> is baseline data referenced by every snapshot</td>
+    </tr>
+    <tr>
+      <td><code>Pinned (Unique)</code></td>
+      <td><code>Pinned (Unique)</code></td>
+      <td>Number of pinned snapshots, plus space held exclusively by the pinned snapshot set</td>
+    </tr>
+    <tr>
+      <td>—</td>
+      <td><code>Logical (saved %)</code></td>
+      <td>Total compressed snapshot size without cross-snapshot deduplication, and the space savings percentage</td>
+    </tr>
+    <tr>
+      <td><code>Size</code></td>
+      <td><code>Size</code></td>
+      <td>Compressed size of that snapshot itself (not equal to the space freed by deleting it)</td>
+    </tr>
+    <tr>
+      <td><code>Unique</code> (in row)</td>
+      <td><code>Unique</code> (column)</td>
+      <td>Space immediately freed by deleting that snapshot alone</td>
+    </tr>
+    <tr>
+      <td><code>Reclaim</code> / <code>[PIN]</code></td>
+      <td><code>Reclaim</code> / <code>-</code></td>
+      <td>Total space freed by deleting continuously from the oldest unpinned snapshot up to the current row in automatic cleanup order (skipping <code>[PIN]</code>)</td>
+    </tr>
+  </tbody>
+</table>
 
-**TUI `1. List snapshots` (identical to CLI `snapshot list`) example:**
+<p><strong>TUI <code>1. List snapshots</code> (identical to CLI <code>snapshot list</code>) example:</strong></p>
 
-```text
-Snapshots (5):
+<pre style="background-color: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 4px; padding-left: 12px;">Snapshots (5):
 Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Logical: 1000.0M (saved 40.0%) | Pinned: 1 (Unique: 80.0M)
 
 #  ID                       Date                 Regions  Files    Size  Unique  Reclaim
@@ -317,11 +352,12 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 2  S-20260901_113000        2026-09-01 11:30:00      135     85  210.0M   40.0M   230.0M
 3  S-20260901_110000 [PIN]  2026-09-01 11:00:00      125     82  190.0M   80.0M        -
 4  S-20260901_103000        2026-09-01 10:30:00      125     82  190.0M   60.0M   190.0M
-5  S-20260901_100000        2026-09-01 10:00:00      120     80  180.0M   50.0M    50.0M
-```
+5  S-20260901_100000        2026-09-01 10:00:00      120     80  180.0M   50.0M    50.0M</pre>
 
-- **Interaction and pagination**: The mod displays 10 entries per page; hovering over a snapshot row in chat shows its timestamp, region count, and extra file count, clicking it runs `/foldbackup info <snapshot-id>`, and a clickable pagination bar appears at the bottom when there are multiple pages. The TUI displays 15 entries per page and shows pagination key prompts at the bottom when there is more than 1 page (selection screens for export, delete, pin, and archive creation use the compact `# / ID / Date / Size / Unique` table).
-- **Batch deletion estimate**: When you need to delete any combination of snapshots, use `/foldbackup delete --dry-run`, CLI `snapshot delete --dry-run`, or the TUI deletion confirmation screen to see the exact space reclaimed.
+<ul>
+  <li><strong>Interaction and pagination</strong>: The mod displays 10 entries per page; hovering over a snapshot row in chat shows its timestamp, region count, and extra file count, clicking it runs <code>/foldbackup info ‹snapshot-id›</code>, and a clickable pagination bar appears at the bottom when there are multiple pages. The TUI displays 15 entries per page and shows pagination key prompts at the bottom when there is more than 1 page (selection screens for export, delete, pin, and archive creation use the compact <code># / ID / Date / Size / Unique</code> table).</li>
+  <li><strong>Batch deletion estimate</strong>: When you need to delete any combination of snapshots, use <code>/foldbackup delete --dry-run</code>, CLI <code>snapshot delete --dry-run</code>, or the TUI deletion confirmation screen to see the exact space reclaimed.</li>
+</ul>
 
 </div>
 
@@ -351,9 +387,10 @@ The configuration file is located at `config/foldbackup-server.toml` in the work
 | `localization.defaultLanguage` | `en_us` | Language used when player language detection is disabled or the reported language is unsupported; one of `zh_cn`, `en_us`, `es_es`, `pt_br`, `ru_ru` |
 | `localization.autoDetectPlayerLanguage` | `true` | Use each player's reported language when it is supported |
 
-> **Warning**: **Automatic cleanup may delete all unpinned snapshots.** The default limits bound only repository size (50 GiB) and free space (5 GiB), so automatic cleanup can delete recent snapshots to satisfy those targets.
->
-> Pin important snapshots with `/foldbackup pin <snapshot-id>` (or via CLI/TUI) to protect them, set all three cleanup limits to 0 to disable automatic deletion, or turn off automatic cleanup with `retention.enabled`.
+<blockquote style="border: 0 solid #d29922; border-width: 0 0 0 4px; border-color: #d29922; padding-left: 12px;">
+  <p><strong style="color: #d29922;">Warning — Automatic cleanup may delete all unpinned snapshots.</strong> The default limits bound only repository size (50 GiB) and free space (5 GiB), so automatic cleanup can delete recent snapshots to satisfy those targets.</p>
+  <p>Pin important snapshots with <code>/foldbackup pin &lt;snapshot-id&gt;</code> (or via CLI/TUI) to protect them, set all three cleanup limits to 0 to disable automatic deletion, or turn off automatic cleanup with <code>retention.enabled</code>.</p>
+</blockquote>
 
 `general.excludePatterns` matches paths relative to the world directory, using `/` as the path separator without a leading `/`. By default, it excludes `**/session.lock`, `**/backups`, `**/.backups`, `**/*.wip`, and `**/DistantHorizons.sqlite`. If a directory matches, its entire subtree is excluded, and a trailing `/` (such as `backups/`) matches directories only. For filtering options when creating offline snapshots via the CLI / TUI, see "Create a Backup" above.
 
