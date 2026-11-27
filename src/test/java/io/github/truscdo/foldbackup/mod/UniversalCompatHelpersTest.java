@@ -14,7 +14,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -77,10 +76,6 @@ class UniversalCompatHelpersTest {
         items.add(c2);
         tag.put("items", items);
 
-        CompoundTag props = new CompoundTag();
-        props.putString("axis", "y");
-        props.putString("waterlogged", "false");
-
         assertEquals(currentVersion, NbtRead.dataVersion(tag));
         assertEquals(-1, NbtRead.dataVersion(new CompoundTag()));
 
@@ -110,6 +105,5 @@ class UniversalCompatHelpersTest {
 
         assertEquals(List.of(c1, c2), NbtRead.getCompoundList(tag, "items"));
         assertEquals(List.of(), NbtRead.getCompoundList(tag, "missing"));
-        assertEquals(Map.of("axis", "y", "waterlogged", "false"), NbtRead.getStringMap(props));
     }
 }

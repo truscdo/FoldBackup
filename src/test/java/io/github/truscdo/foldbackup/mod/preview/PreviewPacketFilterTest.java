@@ -13,11 +13,6 @@ import net.minecraft.network.protocol.game.*;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.core.Holder;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.world.level.Explosion;
-import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -81,29 +76,6 @@ class PreviewPacketFilterTest {
             assertTrue(channel.writeOutbound(newWorld));
             assertSame(newWorld, channel.readOutbound());
             assertTrue(filter.isInvalidated());
-        } finally { channel.finishAndReleaseAll(); }
-    }
-
-    @Test void explosionPreservesKnockbackAndOutsideBlocksWithoutMutatingSharedPacket() {
-        var channel = new EmbeddedChannel();
-        new PreviewPacketFilter(channel, new ChunkPos(0, 0));
-        channel.runPendingTasks();
-        try {
-            var outside = new BlockPos(16, 64, 0);
-            var affected = List.of(new BlockPos(15, 64, 0), outside);
-            var packet = new ClientboundExplodePacket(15, 64, 0, 4, affected, new Vec3(1, 2, 3),
-                    Explosion.BlockInteraction.DESTROY, ParticleTypes.EXPLOSION, ParticleTypes.EXPLOSION_EMITTER,
-                    Holder.direct(SoundEvents.GENERIC_EXPLODE.value()));
-            channel.writeOutbound(packet);
-            ClientboundExplodePacket filtered = channel.readOutbound();
-            assertEquals(List.of(outside), filtered.getToBlow());
-            assertEquals(affected, packet.getToBlow());
-            assertEquals(1, filtered.getKnockbackX());
-            assertEquals(2, filtered.getKnockbackY());
-            assertEquals(3, filtered.getKnockbackZ());
-            assertSame(packet.getExplosionSound(), filtered.getExplosionSound());
-            assertSame(packet.getSmallExplosionParticles(), filtered.getSmallExplosionParticles());
-            assertSame(packet.getLargeExplosionParticles(), filtered.getLargeExplosionParticles());
         } finally { channel.finishAndReleaseAll(); }
     }
 

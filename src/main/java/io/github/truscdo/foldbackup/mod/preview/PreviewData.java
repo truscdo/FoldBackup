@@ -14,14 +14,12 @@ import io.github.truscdo.foldbackup.mod.NbtRead;
 import io.github.truscdo.foldbackup.mod.SnapshotNbt;
 import com.mojang.serialization.Codec;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.*;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.util.SimpleBitStorage;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -132,30 +130,6 @@ public final class PreviewData {
         Tag paletteTag = blockStates.get("palette");
         if (!(paletteTag instanceof ListTag paletteList) || paletteList.isEmpty())
             throw new IOException("无法解析 section " + sectionY + ": 无效方块调色板");
-
-        // 预检每个调色板条目的方块注册与属性合法性（26.3+ 中默认方块状态可能以 StringTag 存储，仅对 CompoundTag 检查 Properties）。
-        for (Tag paletteEntry : paletteList) {
-            if (paletteEntry instanceof CompoundTag state) {
-                Tag nameTag = state.get("Name");
-                String blockName = nameTag == null ? "" : NbtRead.asString(nameTag);
-                var blockResult = nameTag == null ? null : BuiltInRegistries.BLOCK.byNameCodec().parse(NbtOps.INSTANCE, nameTag);
-                if (blockResult == null || blockResult.result().isEmpty())
-                    throw new IOException("未注册的方块: " + blockName + "，section Y=" + sectionY);
-                Block block = blockResult.result().get();
-                CompoundTag properties = NbtRead.getCompoundOrNull(state, "Properties");
-                if (properties != null) {
-                    for (Map.Entry<String, String> propEntry : NbtRead.getStringMap(properties).entrySet()) {
-                        var property = block.getStateDefinition().getProperty(propEntry.getKey());
-                        if (property == null || property.getValue(propEntry.getValue()).isEmpty())
-                            throw new IOException("不支持的方块属性: " + blockName + " " + propEntry.getKey() + "，section Y=" + sectionY);
-                    }
-                }
-            } else if (paletteEntry instanceof StringTag) {
-                var blockResult = BuiltInRegistries.BLOCK.byNameCodec().parse(NbtOps.INSTANCE, paletteEntry);
-                if (blockResult.result().isEmpty())
-                    throw new IOException("未注册的方块: " + NbtRead.asString(paletteEntry) + "，section Y=" + sectionY);
-            }
-        }
 
         var parsedPalette = PALETTE_CODEC.parse(NbtOps.INSTANCE, paletteTag);
         List<BlockState> palette = parsedPalette.result().orElseThrow(() -> new IOException("无法解析 section " + sectionY + ": "

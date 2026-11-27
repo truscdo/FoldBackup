@@ -11,9 +11,7 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -113,21 +111,5 @@ public final class NbtRead {
         long most = ((long) parts[0] << 32) | Integer.toUnsignedLong(parts[1]);
         long least = ((long) parts[2] << 32) | Integer.toUnsignedLong(parts[3]);
         return new UUID(most, least);
-    }
-
-    public static Map<String, String> getStringMap(CompoundTag tag) {
-        var streamResult = NbtOps.INSTANCE.getMapValues(tag).result();
-        if (streamResult.isEmpty()) {
-            return Map.of();
-        }
-        Map<String, String> map = new LinkedHashMap<>();
-        try (var stream = streamResult.get()) {
-            stream.forEach(pair -> {
-                String k = asString(pair.getFirst());
-                String v = asString(pair.getSecond());
-                map.put(k, v);
-            });
-        }
-        return map;
     }
 }

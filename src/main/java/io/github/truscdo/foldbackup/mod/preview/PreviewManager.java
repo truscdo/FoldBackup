@@ -11,7 +11,8 @@ import io.github.truscdo.foldbackup.mod.i18n.FoldBackupTranslations;
 import it.unimi.dsi.fastutil.shorts.ShortOpenHashSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
-import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -24,7 +25,6 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
-import org.joml.Vector3f;
 
 import java.util.*;
 
@@ -33,7 +33,7 @@ public final class PreviewManager {
     private final FoldBackupMod mod;
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Map<UUID, UUID> pending = new HashMap<>();
-    private static final DustParticleOptions BORDER = new DustParticleOptions(new Vector3f(0.2f, 0.8f, 1f), 1f);
+    private static final SimpleParticleType BORDER = ParticleTypes.SOUL_FIRE_FLAME;
 
     private static final class Session {
         final ServerPlayer player;
@@ -286,17 +286,22 @@ public final class PreviewManager {
         for (int i = 0; i <= 16; i++) {
             particle(s, x + i, y, z);
             particle(s, x + i, y, z + 16);
+        }
+        for (int i = 1; i < 16; i++) {
             particle(s, x, y, z + i);
             particle(s, x + 16, y, z + i);
         }
-        for (int dy = -4; dy <= 4; dy++)
+        for (int dy = -4; dy <= 4; dy++) {
+            if (dy == 0)
+                continue;
             for (int dx : new int[] { 0, 16 })
                 for (int dz : new int[] { 0, 16 })
                     particle(s, x + dx, y + dy, z + dz);
+        }
     }
 
     private static void particle(Session s, double x, double y, double z) {
-        s.level.sendParticles(s.player, BORDER, true, x, y, z, 1, 0, 0, 0, 0);
+        s.level.sendParticles(BORDER, x, y, z, 1, 0, 0, 0, 0);
     }
 
     @SubscribeEvent

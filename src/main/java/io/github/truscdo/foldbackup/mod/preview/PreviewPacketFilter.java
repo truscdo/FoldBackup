@@ -10,7 +10,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 
@@ -88,16 +87,6 @@ final class PreviewPacketFilter extends ChannelOutboundHandlerAdapter {
         if (packet instanceof ClientboundBlockEventPacket event && contains(event.getPos())) return null;
         if (packet instanceof ClientboundLevelChunkWithLightPacket chunk
                 && chunk.getX() == targetX && chunk.getZ() == targetZ) return null;
-        // 爆炸包同时携带方块破坏和玩家击退，不能整包丢弃或修改共享包。
-        if (packet instanceof ClientboundExplodePacket explosion) {
-            var outside = explosion.getToBlow().stream().filter(pos -> !contains(pos)).toList();
-            if (outside.size() != explosion.getToBlow().size())
-                return new ClientboundExplodePacket(explosion.getX(), explosion.getY(), explosion.getZ(),
-                        explosion.getPower(), outside,
-                        new Vec3(explosion.getKnockbackX(), explosion.getKnockbackY(), explosion.getKnockbackZ()),
-                        explosion.getBlockInteraction(), explosion.getSmallExplosionParticles(),
-                        explosion.getLargeExplosionParticles(), explosion.getExplosionSound());
-        }
         return packet;
     }
 

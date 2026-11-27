@@ -15,7 +15,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.StringTag;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -151,13 +150,6 @@ class PreviewPreparationTest {
                 .getCompound("block_states").getList("palette", 10).getCompound(0)
                 .putString("Name", "minecraft:not_a_block");
 
-        CompoundTag invalidProperty = validChunkTag();
-        CompoundTag firstPalette = invalidProperty.getList("sections", 10).getCompound(0)
-                .getCompound("block_states").getList("palette", 10).getCompound(0);
-        CompoundTag props = new CompoundTag();
-        props.putString("axis", "invalid");
-        firstPalette.put("Properties", props);
-
         CompoundTag beOutsideChunk = validChunkTag();
         beOutsideChunk.put("block_entities", beList(beTag(16, 64, 0)));
 
@@ -175,7 +167,6 @@ class PreviewPreparationTest {
                 duplicateSectionY,
                 outOfHeightSection,
                 unregisteredBlock,
-                invalidProperty,
                 beOutsideChunk,
                 beOutsideHeight,
                 beDuplicatePos)) {
@@ -253,19 +244,27 @@ class PreviewPreparationTest {
     }
 
     @Test
-    void decodeRejectsUnregisteredStringTagPaletteEntry() {
+    void decodeFallsBackToDefaultStateOnInvalidBlockProperty() throws Exception {
         LevelHeightAccessor height = LevelHeightAccessor.create(-64, 384);
         ChunkPos pos = new ChunkPos(0, 0);
-        CompoundTag badStringPalette = validChunkTag();
+        CompoundTag chunkTag = validChunkTag();
+        CompoundTag entry = new CompoundTag();
+        entry.putString("Name", "minecraft:oak_log");
+        CompoundTag props = new CompoundTag();
+        props.putString("axis", "invalid");
+        entry.put("Properties", props);
         ListTag palette = new ListTag();
-        palette.add(StringTag.valueOf("minecraft:not_a_block"));
-        badStringPalette.getList("sections", 10).getCompound(0)
-                .getCompound("block_states").put("palette", palette);
+        palette.add(entry);
+        CompoundTag blockStates = new CompoundTag();
+        blockStates.put("palette", palette);
+        chunkTag.getList("sections", 10).getCompound(0).put("block_states", blockStates);
 
-        var raw = new PreviewData.Raw(1000L, "S-STR", badStringPalette,
+        var raw = new PreviewData.Raw(1000L, "S-PROP", chunkTag,
                 new PreviewData.EntityData(Map.of(), ChunkRollbackSupport.EntitySnapshotState.PRESENT, null));
-        IOException ex = assertThrows(IOException.class, () -> PreviewData.decode(raw, height, pos));
-        assertTrue(ex.getMessage().contains("未注册的方块"), ex.getMessage());
+        PreviewData.State state = PreviewData.decode(raw, height, pos);
+        int sectionIndex = height.getSectionIndexFromSectionY(4);
+        assertEquals(Blocks.OAK_LOG.defaultBlockState(),
+                state.blocks()[PreviewData.blockIndex(sectionIndex, 0, 0, 0)]);
     }
 
     private static CompoundTag validChunkTag() {
