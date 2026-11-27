@@ -13,7 +13,7 @@ public final class ChunkEntityQuery {
 
     /** 包含隐藏/不参与刻更新的区段，排除已移除的实体与玩家。 */
     public static List<Entity> nonPlayers(ServerLevel level, ChunkPos chunk) {
-        return level.entityManager.sectionStorage.getExistingSectionsInChunk(chunk.toLong())
+        return level.entityManager.sectionStorage.getExistingSectionsInChunk(ChunkPosUtil.pack(chunk))
                 .flatMap(section -> section.getEntities())
                 .filter(entity -> !entity.isRemoved() && !(entity instanceof Player)).toList();
     }

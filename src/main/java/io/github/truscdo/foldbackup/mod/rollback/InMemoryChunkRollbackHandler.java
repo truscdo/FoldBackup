@@ -6,7 +6,9 @@ import io.github.truscdo.foldbackup.core.rollback.RollbackScope;
 import io.github.truscdo.foldbackup.core.format.*;
 import io.github.truscdo.foldbackup.core.store.BlobStore;
 import io.github.truscdo.foldbackup.core.store.SnapshotStore;
+import io.github.truscdo.foldbackup.mod.ChunkPosUtil;
 import io.github.truscdo.foldbackup.mod.DimensionPath;
+import io.github.truscdo.foldbackup.mod.NbtRead;
 import io.github.truscdo.foldbackup.mod.SnapshotNbt;
 
 import net.minecraft.core.Holder;
@@ -18,7 +20,6 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -28,8 +29,8 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.storage.ChunkSerializer;
+import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 
-import javax.annotation.Nullable;
 import java.io.IOException;
 import java.util.Objects;
 
@@ -92,7 +93,7 @@ public class InMemoryChunkRollbackHandler {
         }
 
         ChunkPos chunkPos = new ChunkPos(chunkX, chunkZ);
-        if (scope == RollbackScope.ENTITIES && !level.areEntitiesLoaded(chunkPos.toLong())) {
+        if (scope == RollbackScope.ENTITIES && !level.areEntitiesLoaded(ChunkPosUtil.pack(chunkX, chunkZ))) {
             return failure("foldbackup.rollback.failure.entities_not_loaded", chunkX, chunkZ);
         }
 
@@ -113,7 +114,7 @@ public class InMemoryChunkRollbackHandler {
         }
 
         if (scope == RollbackScope.ENTITIES) {
-            return rollbackEntitiesOnly(level, chunkPos, resolved.manifest(), snapshotId);
+            return rollbackEntitiesOnly(level, chunkPos, chunkX, chunkZ, resolved.manifest(), snapshotId);
         }
 
         CompoundTag chunkNbt;
@@ -143,7 +144,8 @@ public class InMemoryChunkRollbackHandler {
 
         // ── 步骤 9：应用实体回档（POI 票据要按回档后的村民记忆计算） ──
         try {
-            liveChunk.setUnsaved(true);
+            // 替换 sections 后光照立即失效；setLightCorrect(false) 在全版本内部同时触发标脏（setUnsaved/markUnsaved）。
+            liveChunk.setLightCorrect(false);
             if (entities != null) {
                 entities.apply();
             }
@@ -160,11 +162,8 @@ public class InMemoryChunkRollbackHandler {
 
         // ── 步骤 11：环境修复 ──
         try {
-            // 标记光照需要重新计算——false 告诉 MC 内置光照引擎处理排队数据；true 则会跳过。
-            liveChunk.setLightCorrect(false);
             fixupLighting(level, chunkX, chunkZ);
             syncClients(level, liveChunk, chunkX, chunkZ);
-            liveChunk.setUnsaved(true);
         } catch (Exception e) {
             return failure("foldbackup.rollback.failure.environment", e);
         }
@@ -185,25 +184,25 @@ public class InMemoryChunkRollbackHandler {
                         entitySummary.preserved() });
     }
 
-    private RollbackOutcome rollbackEntitiesOnly(ServerLevel level, ChunkPos chunkPos,
+    private RollbackOutcome rollbackEntitiesOnly(ServerLevel level, ChunkPos chunkPos, int chunkX, int chunkZ,
             io.github.truscdo.foldbackup.core.store.SnapshotManifest manifest, String snapshotId) {
         EntityRollbackBridge.Prepared entities;
         try {
             var entitySnapshot = ChunkRollbackSupport.recoverEntities(manifest, blobStore,
-                    chunkPos.x, chunkPos.z, DimensionPath.forLevel(level));
+                    chunkX, chunkZ, DimensionPath.forLevel(level));
             entities = new EntityRollbackBridge().prepare(level, chunkPos, entitySnapshot);
         } catch (Exception e) {
             LOG.error("Entity-only rollback preparation failed for chunk [{}, {}] from {}",
-                    chunkPos.x, chunkPos.z, snapshotId, e);
+                    chunkX, chunkZ, snapshotId, e);
             return failure("foldbackup.rollback.failure.entities_unrecoverable",
-                    chunkPos.x, chunkPos.z, snapshotId);
+                    chunkX, chunkZ, snapshotId);
         }
 
         if (entities.summary().allPreserved()) {
             LOG.warn("Historical entities unrecoverable for chunk [{}, {}] in snapshot {}",
-                    chunkPos.x, chunkPos.z, snapshotId);
+                    chunkX, chunkZ, snapshotId);
             return failure("foldbackup.rollback.failure.entities_unrecoverable",
-                    chunkPos.x, chunkPos.z, snapshotId);
+                    chunkX, chunkZ, snapshotId);
         }
 
         try {
@@ -220,17 +219,18 @@ public class InMemoryChunkRollbackHandler {
 
         EntityRollbackBridge.Summary summary = entities.summary();
         return new RollbackOutcome(true, "foldbackup.rollback.success_entities_only",
-                new Object[] { chunkPos.x, chunkPos.z, snapshotId,
+                new Object[] { chunkX, chunkZ, snapshotId,
                         summary.restored(), summary.removed(), summary.skippedTrees(), summary.preserved() });
     }
 
-    @Nullable
+    /** 应用方块与方块实体；成功返回 {@code null}，失败返回错误结果。 */
     private RollbackOutcome applyBlocks(ServerLevel level, LevelChunk liveChunk, ChunkPos chunkPos,
             CompoundTag chunkNbt) {
         ChunkAccess sourceChunk;
         try {
-            var chunkMap = level.getChunkSource().chunkMap;
-            sourceChunk = ChunkSerializer.read(level, level.getPoiManager(), chunkMap.storageInfo(),
+            RegionStorageInfo storageInfo = new RegionStorageInfo(
+                    level.getServer().getWorldData().getLevelName(), level.dimension(), "chunk");
+            sourceChunk = ChunkSerializer.read(level, level.getPoiManager(), storageInfo,
                     chunkPos, chunkNbt);
         } catch (Exception e) {
             return failure("foldbackup.rollback.failure.chunk_deserialize", e);
@@ -277,11 +277,9 @@ public class InMemoryChunkRollbackHandler {
             LevelChunkSection sourceSec = sourceSections[i];
             if (sourceSec == null) {
                 // 快照中该 section 没有数据（= NBT 省略了全空气区域）。
-                // 创建全空气 section，使回档清除备份后放置的任何方块。
-                PalettedContainer<BlockState> airStates = new PalettedContainer<>(
-                        Block.BLOCK_STATE_REGISTRY,
-                        Blocks.AIR.defaultBlockState(),
-                        PalettedContainer.Strategy.SECTION_STATES);
+                // 基于现有 section 的 PalettedContainer.recreate() 创建新容器，确保全空气 section 清除新增方块。
+                LevelChunkSection template = selectAirTemplate(liveSections, sourceSections);
+                PalettedContainer<BlockState> airStates = createAirStates(template.getStates());
                 // 尽可能保留活动区块的生物群系，否则从源借用
                 PalettedContainerRO<Holder<Biome>> biomes;
                 if (liveSections[i] != null) {
@@ -296,7 +294,7 @@ public class InMemoryChunkRollbackHandler {
             // 1.21.1 的 copy() 会保留调色板指向源容器的扩容回调。
             // 对副本写入新状态时会扩容源容器，而副本仍使用旧存储；
             // 全空气 section 因此会向 ZeroBitStorage 写入非零 ID 并抛异常。
-            // 新建容器并逐项填充，使所有调色板的扩容回调绑定到新容器。
+            // 通过 recreate() 新建独立容器并逐项填充，使所有调色板的扩容回调绑定到新容器。
             PalettedContainer<BlockState> newStates = copyWritableStates(sourceSec.getStates());
 
             // 保留快照 section 的生物群系数据（回档包含生物群系）
@@ -315,9 +313,8 @@ public class InMemoryChunkRollbackHandler {
     }
 
     static PalettedContainer<BlockState> copyWritableStates(PalettedContainer<BlockState> source) {
-        BlockState initial = source.get(0, 0, 0);
-        PalettedContainer<BlockState> result = new PalettedContainer<>(
-                Block.BLOCK_STATE_REGISTRY, initial, PalettedContainer.Strategy.SECTION_STATES);
+        PalettedContainer<BlockState> result = source.recreate();
+        BlockState initial = result.get(0, 0, 0);
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
@@ -327,6 +324,39 @@ public class InMemoryChunkRollbackHandler {
             }
         }
         return result;
+    }
+
+    static PalettedContainer<BlockState> createAirStates(PalettedContainer<BlockState> template) {
+        PalettedContainer<BlockState> airStates = template.recreate();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        if (airStates.get(0, 0, 0) != air) {
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        airStates.set(x, y, z, air);
+                    }
+                }
+            }
+        }
+        return airStates;
+    }
+
+    private static LevelChunkSection selectAirTemplate(
+            LevelChunkSection[] liveSections, LevelChunkSection[] sourceSections) {
+        BlockState air = Blocks.AIR.defaultBlockState();
+        LevelChunkSection fallback = null;
+        for (LevelChunkSection sec : sourceSections) {
+            if (sec == null) continue;
+            if (sec.getStates().get(0, 0, 0) == air) return sec;
+            if (fallback == null) fallback = sec;
+        }
+        for (LevelChunkSection sec : liveSections) {
+            if (sec == null) continue;
+            if (sec.getStates().get(0, 0, 0) == air) return sec;
+            if (fallback == null) fallback = sec;
+        }
+        if (fallback != null) return fallback;
+        throw new IllegalStateException("All sections are null — corrupted chunk?");
     }
 
     /**
@@ -367,19 +397,18 @@ public class InMemoryChunkRollbackHandler {
         // getBlockEntitiesPos()/getBlockEntity() 无法正确委派到包装的
         // ProtoChunk 的 BE 存储。从原始区块 NBT 的 "block_entities"
         // 列表读取是可靠的方法。
-        var blockEntitiesList = chunkNbt.getList("block_entities", 10); // 类型 10 即 Tag.TAG_COMPOUND
-        for (int i = 0; i < blockEntitiesList.size(); i++) {
-            CompoundTag beTag = blockEntitiesList.getCompound(i);
-            net.minecraft.core.BlockPos bePos = new net.minecraft.core.BlockPos(
-                    beTag.getInt("x"), beTag.getInt("y"), beTag.getInt("z"));
+        for (CompoundTag beTag : NbtRead.getCompoundList(chunkNbt, "block_entities")) {
+            int x = NbtRead.getInt(beTag, "x");
+            int y = NbtRead.getInt(beTag, "y");
+            int z = NbtRead.getInt(beTag, "z");
+            net.minecraft.core.BlockPos bePos = new net.minecraft.core.BlockPos(x, y, z);
             BlockState blockState = sourceChunk.getBlockState(bePos);
             // BlockEntity.loadStatic 使用标签的 "id" 字段查找注册的
             // BlockEntityType 并相应地进行反序列化。
             BlockEntity be = BlockEntity.loadStatic(bePos, blockState, beTag, level.registryAccess());
             if (be == null) {
                 LOG.warn("  Skipping unknown BE at ({},{},{}) id={}",
-                        beTag.getInt("x"), beTag.getInt("y"), beTag.getInt("z"),
-                        beTag.getString("id"));
+                        x, y, z, NbtRead.getString(beTag, "id"));
                 continue;
             }
             // 设置世界引用，使 BE 知道其所属世界
@@ -406,9 +435,9 @@ public class InMemoryChunkRollbackHandler {
         // 阶段 A：清除此区块中所有 section 的现有光照数据
         // 这会强制光照引擎完全重新计算，而不是假设缓存值仍然有效
         // （在 section 替换后可能已失效）。
-        int minSection = level.getMinBuildHeight() >> 4;
-        int maxSection = (level.getMaxBuildHeight() - 1) >> 4;
-        for (int sectionY = minSection; sectionY <= maxSection; sectionY++) {
+        int sectionCount = level.getSectionsCount();
+        for (int i = 0; i < sectionCount; i++) {
+            int sectionY = level.getSectionYFromSectionIndex(i);
             net.minecraft.core.SectionPos sectionPos = net.minecraft.core.SectionPos.of(chunkX, sectionY, chunkZ);
             lightEngine.queueSectionData(LightLayer.BLOCK, sectionPos, null);
             lightEngine.queueSectionData(LightLayer.SKY, sectionPos, null);

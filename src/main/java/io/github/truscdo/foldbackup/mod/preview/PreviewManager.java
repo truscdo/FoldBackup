@@ -2,8 +2,10 @@ package io.github.truscdo.foldbackup.mod.preview;
 
 import io.github.truscdo.foldbackup.core.rollback.PreviewDifference;
 import io.github.truscdo.foldbackup.core.store.SnapshotStore;
+import io.github.truscdo.foldbackup.mod.ChunkPosUtil;
 import io.github.truscdo.foldbackup.mod.DimensionPath;
 import io.github.truscdo.foldbackup.mod.FoldBackupMod;
+import io.github.truscdo.foldbackup.mod.NbtRead;
 import io.github.truscdo.foldbackup.mod.command.BackendGuard;
 import io.github.truscdo.foldbackup.mod.i18n.FoldBackupTranslations;
 import it.unimi.dsi.fastutil.shorts.ShortOpenHashSet;
@@ -41,7 +43,7 @@ public final class PreviewManager {
 
         Session(ServerPlayer player, LevelChunk chunk) {
             this.player = player;
-            this.level = player.serverLevel();
+            this.level = (ServerLevel) player.level();
             this.chunk = chunk;
             this.view = new PreviewPacketFilter(player.connection.getConnection().channel(), chunk.getPos());
         }
@@ -76,7 +78,7 @@ public final class PreviewManager {
             return 0;
         }
         ChunkPos pos = new ChunkPos(x, z);
-        ServerLevel level = player.serverLevel();
+        ServerLevel level = (ServerLevel) player.level();
         try {
             requireTarget(player, level, pos);
         } catch (PreviewFailure failure) {
@@ -87,10 +89,10 @@ public final class PreviewManager {
             endPreview(player, "foldbackup.preview.switching");
         UUID token = UUID.randomUUID();
         pending.put(player.getUUID(), token);
-        message(player, "foldbackup.preview.loading", pos.x, pos.z);
+        message(player, "foldbackup.preview.loading", x, z);
         // 在仓库锁保护下一次性解析指定快照。
         mod.readPreviewAsync(pos, epochSeconds, DimensionPath.forLevel(level))
-                .whenComplete((raw, error) -> player.server.execute(() -> {
+                .whenComplete((raw, error) -> mod.executeOnServer(() -> {
                     if (!token.equals(pending.get(player.getUUID())))
                         return;
                     pending.remove(player.getUUID());
@@ -119,7 +121,7 @@ public final class PreviewManager {
                         message(player, "foldbackup.preview.limitations.block_entities");
                         var unsupported = new TreeMap<String, List<String>>();
                         target.blockEntities().forEach((p, tag) -> unsupported
-                                .computeIfAbsent(tag.getString("id"), k -> new ArrayList<>()).add(p.toShortString()));
+                                .computeIfAbsent(NbtRead.getString(tag, "id"), k -> new ArrayList<>()).add(p.toShortString()));
                         unsupported.forEach((type, positions) -> {
                             // 逐个位置汇报，聊天消息按固定条数拆行。
                             for (int i = 0; i < positions.size(); i += 8)
@@ -137,12 +139,14 @@ public final class PreviewManager {
     }
 
     private static LevelChunk requireTarget(ServerPlayer player, ServerLevel level, ChunkPos pos) {
-        if (player.serverLevel() != level)
+        if (player.level() != level)
             throw new PreviewFailure("foldbackup.preview.wrong_dimension");
-        LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
-        if (chunk == null || player.connection.chunkSender.isPending(pos.toLong())
+        int chunkX = ChunkPosUtil.x(pos);
+        int chunkZ = ChunkPosUtil.z(pos);
+        LevelChunk chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);
+        if (chunk == null || player.connection.chunkSender.isPending(ChunkPosUtil.pack(chunkX, chunkZ))
                 || !level.getChunkSource().chunkMap.getPlayers(pos, false).contains(player))
-            throw new PreviewFailure("foldbackup.preview.chunk_not_ready", pos.x, pos.z);
+            throw new PreviewFailure("foldbackup.preview.chunk_not_ready", chunkX, chunkZ);
         return chunk;
     }
 
@@ -181,9 +185,7 @@ public final class PreviewManager {
         for (short i = 0; i < 4096; i++)
             all.add(i);
         for (int index = 0; index < s.level.getSectionsCount(); index++) {
-            var states = new net.minecraft.world.level.chunk.PalettedContainer<>(
-                    net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(),
-                    net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
+            var states = s.chunk.getSection(index).getStates().recreate();
             for (int y = 0; y < 16; y++)
                 for (int z = 0; z < 16; z++)
                     for (int x = 0; x < 16; x++)
@@ -215,20 +217,21 @@ public final class PreviewManager {
     private static void check(Session s) throws Exception {
         if (s.player.getCamera() != s.player || !s.player.isAlive())
             throw new PreviewFailure("foldbackup.preview.ended_player_state_changed");
-        if (s.player.serverLevel() != s.level)
+        if (s.player.level() != s.level)
             throw new PreviewFailure("foldbackup.preview.ended_dimension_changed");
         var pos = s.chunk.getPos();
         // 已进入预览后，等待完整区块重发不代表客户端卸载；重发包由过滤器拦截。
-        if (s.level.getChunkSource().getChunkNow(pos.x, pos.z) != s.chunk)
+        if (s.level.getChunkSource().getChunkNow(ChunkPosUtil.x(pos), ChunkPosUtil.z(pos)) != s.chunk)
             throw new PreviewFailure("foldbackup.preview.ended_chunk_reloaded");
         if (!s.level.getChunkSource().chunkMap.getPlayers(pos, false).contains(s.player))
             throw new PreviewFailure("foldbackup.preview.ended_out_of_view");
     }
 
     private static ClientboundLevelChunkWithLightPacket restoration(Session s) {
-        if (s.view.isInvalidated() || s.player.hasDisconnected() || s.player.serverLevel() != s.level)
+        if (s.view.isInvalidated() || s.player.hasDisconnected() || s.player.level() != s.level)
             return null;
-        var chunk = s.level.getChunkSource().getChunkNow(s.chunk.getPos().x, s.chunk.getPos().z);
+        var pos = s.chunk.getPos();
+        var chunk = s.level.getChunkSource().getChunkNow(ChunkPosUtil.x(pos), ChunkPosUtil.z(pos));
         if (chunk != null && s.level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false).contains(s.player))
             return new ClientboundLevelChunkWithLightPacket(chunk, s.level.getLightEngine(), null, null);
         return null;
@@ -277,7 +280,9 @@ public final class PreviewManager {
 
     private static void border(Session s) {
         double x = s.chunk.getPos().getMinBlockX(), z = s.chunk.getPos().getMinBlockZ();
-        double y = Math.max(s.level.getMinBuildHeight(), Math.min(s.level.getMaxBuildHeight() - 1, s.player.getY()));
+        int minY = SectionPos.sectionToBlockCoord(s.level.getSectionYFromSectionIndex(0));
+        int maxYInclusive = minY + s.level.getHeight() - 1;
+        double y = Math.max(minY, Math.min(maxYInclusive, s.player.getY()));
         for (int i = 0; i <= 16; i++) {
             particle(s, x + i, y, z);
             particle(s, x + i, y, z + 16);

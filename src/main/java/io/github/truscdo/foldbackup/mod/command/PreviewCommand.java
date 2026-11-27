@@ -1,5 +1,6 @@
 package io.github.truscdo.foldbackup.mod.command;
 
+import io.github.truscdo.foldbackup.mod.ChunkPosUtil;
 import io.github.truscdo.foldbackup.mod.FoldBackupMod;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.context.CommandContext;
@@ -9,14 +10,13 @@ import net.minecraft.commands.Commands;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 
-import javax.annotation.Nullable;
-
 /** {@code /foldbackup preview from <snapshotId> [at <x> <z>]} 与 {@code /foldbackup preview exit} 命令。 */
 public final class PreviewCommand {
 
     @FunctionalInterface
     interface PreviewRunner {
-        int start(CommandContext<CommandSourceStack> ctx, @Nullable Integer x, @Nullable Integer z,
+        /** {@code x}/{@code z} 为 {@code null} 时由实现端取玩家当前区块坐标。 */
+        int start(CommandContext<CommandSourceStack> ctx, Integer x, Integer z,
                 String snapshotId) throws CommandSyntaxException;
     }
 
@@ -31,8 +31,17 @@ public final class PreviewCommand {
         register(dispatcher, mod,
                 (c, x, z, snapshotId) -> {
                     ServerPlayer player = c.getSource().getPlayerOrException();
-                    ChunkPos pos = (x == null || z == null) ? player.chunkPosition() : new ChunkPos(x, z);
-                    return mod.getPreviewManager().start(player, pos.x, pos.z, snapshotId);
+                    int chunkX;
+                    int chunkZ;
+                    if (x == null || z == null) {
+                        ChunkPos pos = player.chunkPosition();
+                        chunkX = ChunkPosUtil.x(pos);
+                        chunkZ = ChunkPosUtil.z(pos);
+                    } else {
+                        chunkX = x;
+                        chunkZ = z;
+                    }
+                    return mod.getPreviewManager().start(player, chunkX, chunkZ, snapshotId);
                 },
                 c -> mod.getPreviewManager().exit(c.getSource().getPlayerOrException()));
     }

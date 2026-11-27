@@ -3,8 +3,9 @@ package io.github.truscdo.foldbackup.mod.rollback;
 import io.github.truscdo.foldbackup.core.LogUtil;
 import io.github.truscdo.foldbackup.core.format.EntityRegionCodec;
 import io.github.truscdo.foldbackup.mod.ChunkEntityQuery;
+import io.github.truscdo.foldbackup.mod.ChunkPosUtil;
+import io.github.truscdo.foldbackup.mod.NbtRead;
 import io.github.truscdo.foldbackup.mod.SnapshotNbt;
-import net.minecraft.SharedConstants;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -26,8 +27,8 @@ public final class EntityRollbackBridge {
         checkThread(level);
         var snapshot = recovery.snapshot();
         if (recovery.preserveAll()) return preserve(level, chunk, "Entity identity could not be determined; " + recovery.issues());
-        if (!level.areEntitiesLoaded(chunk.toLong())) throw new IOException("Entities are not loaded for " + chunk + "; retry after loading");
-        if (snapshot.dataVersion() > SharedConstants.getCurrentVersion().getDataVersion().getVersion())
+        if (!level.areEntitiesLoaded(ChunkPosUtil.pack(chunk))) throw new IOException("Entities are not loaded for " + chunk + "; retry after loading");
+        if (snapshot.dataVersion() > NbtRead.currentDataVersion())
             throw new IOException("Entity snapshot is from a newer Minecraft version");
 
         List<Entity> current = ChunkEntityQuery.nonPlayers(level, chunk);
@@ -53,7 +54,7 @@ public final class EntityRollbackBridge {
             try {
                 for (UUID id : ids) for (ServerLevel other : level.getServer().getAllLevels()) {
                     if (other.entityManager.isLoaded(id) && (other != level || !currentIds.contains(id)))
-                        throw new IOException("Entity UUID conflict outside target chunk: " + id + " in " + other.dimension().location());
+                        throw new IOException("Entity UUID conflict outside target chunk: " + id + " in " + other.dimension());
                 }
                 replacement.add(load(SnapshotNbt.read(tag.nbt()), level, chunk, new HashSet<>()));
             } catch (IOException | RuntimeException e) {
@@ -129,17 +130,19 @@ public final class EntityRollbackBridge {
     }
 
     private static Entity load(CompoundTag tag, ServerLevel level, ChunkPos chunk, Set<UUID> ids) throws IOException {
-        String detail = tag.getString("id") + " UUID=" + tag.get("UUID") + " Pos=" + tag.get("Pos");
-        if (tag.getString("id").equals("minecraft:player")) throw new IOException("Player in passenger tree: " + detail);
+        String id = NbtRead.getString(tag, "id");
+        String detail = id + " UUID=" + tag.get("UUID") + " Pos=" + tag.get("Pos");
+        if (id.equals("minecraft:player")) throw new IOException("Player in passenger tree: " + detail);
         Entity entity;
         try {
             entity = EntityType.create(tag, level).orElseThrow(() -> new IOException("Unknown or invalid entity: " + detail));
         } catch (RuntimeException e) { throw new IOException("Cannot load entity " + detail, e); }
-        if (entity instanceof Player || !tag.hasUUID("UUID") || !entity.getUUID().equals(tag.getUUID("UUID"))
+        UUID expectedUuid = NbtRead.getUuidOrNull(tag, "UUID");
+        if (entity instanceof Player || expectedUuid == null || !entity.getUUID().equals(expectedUuid)
                 || !ids.add(entity.getUUID())) throw new IOException("Invalid or duplicate entity identity: " + detail);
         if (!entity.chunkPosition().equals(chunk)) throw new IOException("Entity/passenger crosses target chunk boundary: " + detail);
-        for (var child : tag.getList("Passengers", 10)) {
-            Entity passenger = load((CompoundTag)child, level, chunk, ids);
+        for (CompoundTag child : NbtRead.getCompoundList(tag, "Passengers")) {
+            Entity passenger = load(child, level, chunk, ids);
             if (!passenger.startRiding(entity, true)) throw new IOException("Cannot restore passenger relationship: " + detail);
         }
         return entity;

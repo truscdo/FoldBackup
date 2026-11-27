@@ -2,6 +2,7 @@ package io.github.truscdo.foldbackup.mod.rollback;
 
 import io.github.truscdo.foldbackup.core.LogUtil;
 import io.github.truscdo.foldbackup.core.format.ChunkCoordinates;
+import io.github.truscdo.foldbackup.mod.ChunkPosUtil;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
@@ -59,7 +60,7 @@ final class PoiRollbackSupport {
         int occupied = takeTickets(poiManager, chunkPos, holders);
 
         LOG.info("Chunk [{}, {}]: POI rebuilt (removed={}, added={}, holderPositions={}, tickets={})",
-                chunkPos.x, chunkPos.z, removed, added, holders.size(), occupied);
+                ChunkPosUtil.x(chunkPos), ChunkPosUtil.z(chunkPos), removed, added, holders.size(), occupied);
     }
 
     /**
@@ -73,7 +74,7 @@ final class PoiRollbackSupport {
                 .toList();
         if (records.isEmpty()) {
             LOG.info("Chunk [{}, {}]: POI tickets recomputed (records=0, holderPositions=0, tickets=0)",
-                    chunkPos.x, chunkPos.z);
+                    ChunkPosUtil.x(chunkPos), ChunkPosUtil.z(chunkPos));
             return;
         }
         for (PoiRecord record : records) {
@@ -94,7 +95,7 @@ final class PoiRollbackSupport {
         int occupied = takeTickets(poiManager, chunkPos, holders);
 
         LOG.info("Chunk [{}, {}]: POI tickets recomputed (records={}, holderPositions={}, tickets={})",
-                chunkPos.x, chunkPos.z, records.size(), holders.size(), occupied);
+                ChunkPosUtil.x(chunkPos), ChunkPosUtil.z(chunkPos), records.size(), holders.size(), occupied);
     }
 
     private static int removeExistingRecords(PoiManager poiManager, ChunkPos chunkPos) {
@@ -111,12 +112,11 @@ final class PoiRollbackSupport {
 
     private static int rebuildFromSections(ServerLevel level, LevelChunk chunk, PoiManager poiManager) {
         LevelChunkSection[] sections = chunk.getSections();
-        int minSection = level.getMinSection();
         int added = 0;
         for (int index = 0; index < sections.length; index++) {
             LevelChunkSection section = sections[index];
             if (section == null || !section.maybeHas(PoiTypes::hasPoi)) continue;
-            SectionPos sectionPos = SectionPos.of(chunk.getPos(), minSection + index);
+            SectionPos sectionPos = SectionPos.of(chunk.getPos(), level.getSectionYFromSectionIndex(index));
             Iterator<BlockPos> positions = sectionPos.blocksInside().iterator();
             while (positions.hasNext()) {
                 BlockPos pos = positions.next();
@@ -135,16 +135,20 @@ final class PoiRollbackSupport {
     }
 
     private static Map<BlockPos, Integer> countHolders(ServerLevel level, ChunkPos chunkPos, PoiManager poiManager) {
+        int minY = SectionPos.sectionToBlockCoord(level.getSectionYFromSectionIndex(0));
+        int maxYExclusive = minY + level.getHeight();
         AABB area = new AABB(
                 chunkPos.getMinBlockX() - HOLDER_RADIUS_BLOCKS,
-                level.getMinBuildHeight(),
+                minY,
                 chunkPos.getMinBlockZ() - HOLDER_RADIUS_BLOCKS,
                 chunkPos.getMaxBlockX() + 1 + HOLDER_RADIUS_BLOCKS,
-                level.getMaxBuildHeight(),
+                maxYExclusive,
                 chunkPos.getMaxBlockZ() + 1 + HOLDER_RADIUS_BLOCKS);
         List<Villager> villagers = level.getEntitiesOfClass(
                 Villager.class, area, villager -> !villager.isRemoved());
 
+        int targetChunkX = ChunkPosUtil.x(chunkPos);
+        int targetChunkZ = ChunkPosUtil.z(chunkPos);
         Map<BlockPos, Integer> counts = new HashMap<>();
         for (Villager villager : villagers) {
             Set<BlockPos> counted = new HashSet<>();
@@ -155,8 +159,8 @@ final class PoiRollbackSupport {
                 GlobalPos globalPos = position.get();
                 if (!globalPos.dimension().equals(level.dimension())) continue;
                 BlockPos pos = globalPos.pos();
-                if (ChunkCoordinates.blockToChunk(pos.getX()) != chunkPos.x
-                        || ChunkCoordinates.blockToChunk(pos.getZ()) != chunkPos.z) continue;
+                if (ChunkCoordinates.blockToChunk(pos.getX()) != targetChunkX
+                        || ChunkCoordinates.blockToChunk(pos.getZ()) != targetChunkZ) continue;
                 var type = poiManager.getType(pos);
                 if (type.isEmpty() || !memory.getValue().test(villager, type.get())) continue;
                 // One villager holds at most one ticket at a given position.

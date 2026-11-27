@@ -38,10 +38,7 @@ public final class CommandPermissions {
         if (player == null) {
             return false;
         }
-        if (player.hasPermissions(PERMISSION_LEVEL)) {
-            return true;
-        }
-        return isSingleplayerHost(player.getServer(), player);
+        return canManageBackups(player.createCommandSourceStack());
     }
 
     private static boolean isSingleplayerHost(MinecraftServer server, ServerPlayer player) {

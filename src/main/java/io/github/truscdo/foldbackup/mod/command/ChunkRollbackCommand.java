@@ -1,5 +1,6 @@
 package io.github.truscdo.foldbackup.mod.command;
 
+import io.github.truscdo.foldbackup.core.format.ChunkCoordinates;
 import io.github.truscdo.foldbackup.core.rollback.RollbackScope;
 import io.github.truscdo.foldbackup.mod.FoldBackupMod;
 import io.github.truscdo.foldbackup.mod.rollback.InMemoryChunkRollbackHandler;
@@ -15,14 +16,14 @@ import net.minecraft.commands.arguments.DimensionArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
-
-import javax.annotation.Nullable;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * {@code /foldbackup rollback chunk [blocks|entities] from <snapshotId> [at <x> <z> | in <dimension> at <x> <z>]} — 从备份快照回滚单个区块。
  * <p>
- * 省略坐标时默认回档执行玩家当前所在维度与区块；非玩家来源（如控制台或 RCON）必须显式指定坐标。
+ * 省略坐标时仅允许玩家来源，默认采用当前命令执行上下文的维度（{@code source.getLevel()}）与位置（{@code source.getPosition()}，配合 {@code /execute in / positioned} 生效）；非玩家来源（如控制台、RCON 或命令方块）必须显式指定坐标。
  * <p>
  * <b>仅内存操作：</b>此命令仅适用于当前加载在内存中的区块。
  * 如果目标区块未加载，命令将返回错误，提示操作员移动到该区域附近或使用 CLI 工具进行离线恢复。
@@ -33,8 +34,9 @@ public class ChunkRollbackCommand {
 
         @FunctionalInterface
         interface RollbackRunner {
+                /** {@code x}/{@code z} 可为 {@code null}，缺省时由执行端根据命令来源位置换算区块坐标。 */
                 int run(CommandContext<CommandSourceStack> ctx, boolean explicitDimension,
-                                @Nullable Integer x, @Nullable Integer z, String snapshotId, RollbackScope scope)
+                                Integer x, Integer z, String snapshotId, RollbackScope scope)
                                 throws CommandSyntaxException;
         }
 
@@ -65,8 +67,15 @@ public class ChunkRollbackCommand {
                                                 ctx, explicitDimension, x, z, snapshotId, scope)));
         }
 
+        static int[] chunkCoordsFromPosition(Vec3 pos) {
+                return new int[] {
+                                ChunkCoordinates.blockToChunk(Mth.floor(pos.x)),
+                                ChunkCoordinates.blockToChunk(Mth.floor(pos.z))
+                };
+        }
+
         private static int executeRollback(CommandContext<CommandSourceStack> ctx, FoldBackupMod mod,
-                        boolean explicitDimension, @Nullable Integer x, @Nullable Integer z,
+                        boolean explicitDimension, Integer x, Integer z,
                         String snapshotId, RollbackScope scope) throws CommandSyntaxException {
                 CommandSourceStack source = ctx.getSource();
                 ServerLevel level;
@@ -78,10 +87,10 @@ public class ChunkRollbackCommand {
                                 CommandFeedback.failure(source, mod, "foldbackup.command.chunk.player_required");
                                 return 0;
                         }
-                        level = player.serverLevel();
-                        ChunkPos pos = player.chunkPosition();
-                        chunkX = pos.x;
-                        chunkZ = pos.z;
+                        level = source.getLevel();
+                        int[] coords = chunkCoordsFromPosition(source.getPosition());
+                        chunkX = coords[0];
+                        chunkZ = coords[1];
                 } else {
                         level = explicitDimension ? resolveDimension(ctx) : source.getLevel();
                         chunkX = x;

@@ -193,6 +193,13 @@ class ChunkRollbackCommandTest {
         assertTrue(failures.getFirst().contains("only available to players"), failures.getFirst());
     }
 
+    @Test
+    void resolvesDefaultChunkCoordsFromCommandSourcePosition() {
+        assertArrayEquals(new int[] {0, 0}, ChunkRollbackCommand.chunkCoordsFromPosition(new Vec3(0.0, 64.0, 0.0)));
+        assertArrayEquals(new int[] {1, -1}, ChunkRollbackCommand.chunkCoordsFromPosition(new Vec3(16.5, 64.0, -0.1)));
+        assertArrayEquals(new int[] {-1, -2}, ChunkRollbackCommand.chunkCoordsFromPosition(new Vec3(-16.0, 64.0, -16.1)));
+    }
+
     private static List<String> suggest(CommandDispatcher<CommandSourceStack> dispatcher,
             CommandSourceStack source, String input) throws Exception {
         var parse = dispatcher.parse(input, source);

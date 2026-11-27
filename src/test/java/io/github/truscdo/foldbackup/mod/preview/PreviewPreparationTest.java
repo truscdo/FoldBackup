@@ -15,6 +15,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -185,6 +186,86 @@ class PreviewPreparationTest {
                     new PreviewData.EntityData(Map.of(), ChunkRollbackSupport.EntitySnapshotState.PRESENT, null));
             assertThrows(IOException.class, () -> PreviewData.decode(raw, height, pos));
         }
+    }
+
+    @Test
+    void decodeHandlesSingleEntryPaletteAndRejectsCorruptBitStorage() throws Exception {
+        LevelHeightAccessor height = LevelHeightAccessor.create(-64, 384);
+        ChunkPos pos = new ChunkPos(0, 0);
+
+        // 1. 单元素调色板（无 data 字段）应填满整 section
+        var singlePaletteContainer = new PalettedContainer<>(
+                Block.BLOCK_STATE_REGISTRY,
+                Blocks.STONE.defaultBlockState(),
+                PalettedContainer.Strategy.SECTION_STATES);
+        CompoundTag singlePaletteTag = validChunkTag(singlePaletteContainer);
+        assertFalse(singlePaletteTag.getList("sections", 10).getCompound(0)
+                .getCompound("block_states").contains("data"));
+        PreviewData.State singleState = PreviewData.decode(
+                new PreviewData.Raw(1000L, "S-1", singlePaletteTag,
+                        new PreviewData.EntityData(Map.of(), ChunkRollbackSupport.EntitySnapshotState.PRESENT, null)),
+                height, pos);
+        int sectionIndex = height.getSectionIndexFromSectionY(4);
+        assertEquals(Blocks.STONE.defaultBlockState(),
+                singleState.blocks()[PreviewData.blockIndex(sectionIndex, 0, 0, 0)]);
+        assertEquals(Blocks.STONE.defaultBlockState(),
+                singleState.blocks()[PreviewData.blockIndex(sectionIndex, 15, 15, 15)]);
+
+        // 2. 多元素调色板（>= 17 项，位宽由 4 升为 5）正常解包
+        var wideContainer = new PalettedContainer<>(
+                Block.BLOCK_STATE_REGISTRY,
+                Blocks.AIR.defaultBlockState(),
+                PalettedContainer.Strategy.SECTION_STATES);
+        for (int i = 0; i < 18; i++) {
+            wideContainer.set(i & 15, 0, i >> 4, Block.BLOCK_STATE_REGISTRY.byId(i));
+        }
+        CompoundTag wideTag = validChunkTag(wideContainer);
+        PreviewData.State wideState = PreviewData.decode(
+                new PreviewData.Raw(1000L, "S-2", wideTag,
+                        new PreviewData.EntityData(Map.of(), ChunkRollbackSupport.EntitySnapshotState.PRESENT, null)),
+                height, pos);
+        for (int i = 0; i < 18; i++) {
+            assertEquals(Block.BLOCK_STATE_REGISTRY.byId(i),
+                    wideState.blocks()[PreviewData.blockIndex(sectionIndex, i & 15, 0, i >> 4)]);
+        }
+
+        // 3. 缺失 data 字段抛 IOException
+        CompoundTag missingData = validChunkTag();
+        missingData.getList("sections", 10).getCompound(0).getCompound("block_states").remove("data");
+
+        // 4. data 长度错误抛 IOException
+        CompoundTag wrongDataLength = validChunkTag();
+        wrongDataLength.getList("sections", 10).getCompound(0).getCompound("block_states")
+                .putLongArray("data", new long[] { 0L });
+
+        // 5. 调色板索引越界抛 IOException
+        CompoundTag outOfBoundsIndex = validChunkTag();
+        long[] badData = new long[256];
+        badData[0] = 15L;
+        outOfBoundsIndex.getList("sections", 10).getCompound(0).getCompound("block_states")
+                .putLongArray("data", badData);
+
+        for (CompoundTag bad : List.of(missingData, wrongDataLength, outOfBoundsIndex)) {
+            var raw = new PreviewData.Raw(1000L, "S-BAD", bad,
+                    new PreviewData.EntityData(Map.of(), ChunkRollbackSupport.EntitySnapshotState.PRESENT, null));
+            assertThrows(IOException.class, () -> PreviewData.decode(raw, height, pos));
+        }
+    }
+
+    @Test
+    void decodeRejectsUnregisteredStringTagPaletteEntry() {
+        LevelHeightAccessor height = LevelHeightAccessor.create(-64, 384);
+        ChunkPos pos = new ChunkPos(0, 0);
+        CompoundTag badStringPalette = validChunkTag();
+        ListTag palette = new ListTag();
+        palette.add(StringTag.valueOf("minecraft:not_a_block"));
+        badStringPalette.getList("sections", 10).getCompound(0)
+                .getCompound("block_states").put("palette", palette);
+
+        var raw = new PreviewData.Raw(1000L, "S-STR", badStringPalette,
+                new PreviewData.EntityData(Map.of(), ChunkRollbackSupport.EntitySnapshotState.PRESENT, null));
+        IOException ex = assertThrows(IOException.class, () -> PreviewData.decode(raw, height, pos));
+        assertTrue(ex.getMessage().contains("未注册的方块"), ex.getMessage());
     }
 
     private static CompoundTag validChunkTag() {

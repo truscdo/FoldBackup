@@ -1,6 +1,7 @@
 package io.github.truscdo.foldbackup.mod.preview;
 
 import io.github.truscdo.foldbackup.core.format.ChunkCoordinates;
+import io.github.truscdo.foldbackup.mod.ChunkPosUtil;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
@@ -16,6 +17,8 @@ import java.util.ArrayList;
 /** 单个玩家的区块视图过滤器。包处理及安装、移除均在 channel event loop 上顺序执行。 */
 final class PreviewPacketFilter extends ChannelOutboundHandlerAdapter {
     private final ChunkPos target;
+    private final int targetX;
+    private final int targetZ;
     private final Channel channel;
     // 网络线程写，服务器线程读取；客户端卸载/重建世界后不再恢复旧视图。
     private volatile boolean invalidated;
@@ -23,6 +26,8 @@ final class PreviewPacketFilter extends ChannelOutboundHandlerAdapter {
     PreviewPacketFilter(Channel channel, ChunkPos target) {
         this.channel = channel;
         this.target = target;
+        this.targetX = ChunkPosUtil.x(target);
+        this.targetZ = ChunkPosUtil.z(target);
         channel.eventLoop().execute(() -> channel.pipeline().addLast(this));
     }
 
@@ -78,11 +83,11 @@ final class PreviewPacketFilter extends ChannelOutboundHandlerAdapter {
         }
         if (packet instanceof ClientboundBlockUpdatePacket update && contains(update.getPos())) return null;
         if (packet instanceof ClientboundSectionBlocksUpdatePacket update
-                && update.sectionPos.x() == target.x && update.sectionPos.z() == target.z) return null;
+                && update.sectionPos.x() == targetX && update.sectionPos.z() == targetZ) return null;
         if (packet instanceof ClientboundBlockEntityDataPacket update && contains(update.getPos())) return null;
         if (packet instanceof ClientboundBlockEventPacket event && contains(event.getPos())) return null;
         if (packet instanceof ClientboundLevelChunkWithLightPacket chunk
-                && chunk.getX() == target.x && chunk.getZ() == target.z) return null;
+                && chunk.getX() == targetX && chunk.getZ() == targetZ) return null;
         // 爆炸包同时携带方块破坏和玩家击退，不能整包丢弃或修改共享包。
         if (packet instanceof ClientboundExplodePacket explosion) {
             var outside = explosion.getToBlow().stream().filter(pos -> !contains(pos)).toList();
@@ -97,7 +102,7 @@ final class PreviewPacketFilter extends ChannelOutboundHandlerAdapter {
     }
 
     private boolean contains(BlockPos pos) {
-        return ChunkCoordinates.blockToChunk(pos.getX()) == target.x
-                && ChunkCoordinates.blockToChunk(pos.getZ()) == target.z;
+        return ChunkCoordinates.blockToChunk(pos.getX()) == targetX
+                && ChunkCoordinates.blockToChunk(pos.getZ()) == targetZ;
     }
 }

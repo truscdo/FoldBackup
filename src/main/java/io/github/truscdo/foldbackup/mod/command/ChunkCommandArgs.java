@@ -10,8 +10,6 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.DimensionArgument;
 
-import javax.annotation.Nullable;
-
 /**
  * 构造 {@code from <snapshotId> [at <x> <z> | in <dimension> at <x> <z>]} 命令节点链。
  * Brigadier 的 {@code ArgumentBuilder} 是可变对象，每次调用必须返回全新构建器实例。
@@ -20,8 +18,9 @@ final class ChunkCommandArgs {
 
     @FunctionalInterface
     interface Action {
+        /** 可选坐标 {@code chunkX}/{@code chunkZ} 为 {@code null} 时表示缺省使用执行者所在区块。 */
         int run(CommandContext<CommandSourceStack> ctx, boolean explicitDimension,
-                @Nullable Integer chunkX, @Nullable Integer chunkZ, String snapshotId)
+                Integer chunkX, Integer chunkZ, String snapshotId)
                 throws CommandSyntaxException;
     }
 
