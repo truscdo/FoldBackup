@@ -33,6 +33,11 @@ def targetJavaVersion = matrixEntries[mcVersion].javaVersion as int
 def activeOverlays = matrixEntries[mcVersion].overlays as List<String>
 def usesRuntimeOnlyForDevDeps = (mcVersion != '1.21.1')
 
+def useVersionedBuildDir = project.findProperty('versionedBuildDir')?.toString()?.toBoolean() ?: false
+if (useVersionedBuildDir) {
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/mc-${mcVersion}"))
+}
+
 base {
     archivesName = "${mod_id}-${mcVersion}"
 }
@@ -354,9 +359,8 @@ tasks.register('integrationTest', Test) {
     systemProperty 'foldbackup.buildDir', layout.buildDirectory.get().asFile.absolutePath
     systemProperty 'foldbackup.runDir', layout.buildDirectory.dir("integrationTest/run-${mcVersion}").get().asFile.absolutePath
 
-    // Integration tests are single-threaded (RCON port conflict)
+    // Keep one worker JVM so SharedServerExtension shares a single NeoForge server across classes
     maxParallelForks = 1
-    forkEvery = 1
     timeout = Duration.ofMinutes(10)
 
     // Collect server logs on failure

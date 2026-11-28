@@ -102,16 +102,10 @@ resolve_jdk25() {
     echo "[ERROR] JDK 25 not found. Set JDK25_HOME to a JDK 25 installation." >&2
     return 1
   fi
+  echo "  Using JDK 25: $JDK25"
 }
 
 chmod +x gradlew
-
-if [[ -z "$ONLY" ]]; then
-  rm -rf dist
-  mkdir -p dist
-else
-  mkdir -p dist
-fi
 
 expected_count=0
 built_count=0
@@ -135,15 +129,20 @@ while IFS='|' read -r mc neo mc_range java_ver overlays || [[ -n "${mc:-}" ]]; d
     export JAVA_HOME="$JDK21_HOME"
   elif [[ -n "$ORIG_JAVA_HOME" ]]; then
     export JAVA_HOME="$ORIG_JAVA_HOME"
+  else
+    unset JAVA_HOME
   fi
 
   echo "=== Building FoldBackup${MOD_VERSION:+ $MOD_VERSION} for MC $mc / NeoForge $neo (Java $java_ver) ==="
-  rm -rf build/classes build/libs build/resources
+
+  mc_build_dir="build/mc-${mc}"
+  mc_cache_dir=".gradle/project-cache/mc-${mc}"
 
   gradle_args=(
     assemble
     --no-configuration-cache
-    --stacktrace
+    --project-cache-dir "$mc_cache_dir"
+    -PversionedBuildDir=true
     "-Pminecraft_version=$mc"
     "-Pneo_version=$neo"
     "-Pminecraft_version_range=$mc_range"
@@ -159,24 +158,25 @@ while IFS='|' read -r mc neo mc_range java_ver overlays || [[ -n "${mc:-}" ]]; d
   ./gradlew "${gradle_args[@]}"
 
   if [[ -n "$MOD_VERSION" ]]; then
-    jar="build/libs/foldbackup-${mc}-${MOD_VERSION}.jar"
+    jar="${mc_build_dir}/libs/foldbackup-${mc}-${MOD_VERSION}.jar"
     if [[ ! -f "$jar" ]]; then
       echo "[ERROR] Expected jar not found: $jar" >&2
       exit 1
     fi
+    mkdir -p dist
+    rm -f dist/foldbackup-"${mc}"-*.jar
     cp -f "$jar" "dist/"
     ls -lh "dist/foldbackup-${mc}-${MOD_VERSION}.jar"
   else
-    if [[ -n "$ONLY" ]]; then
-      rm -f dist/foldbackup-"${mc}"-*.jar
-    fi
     shopt -s nullglob
-    jars=(build/libs/foldbackup-"${mc}"-*.jar)
+    jars=("${mc_build_dir}/libs/foldbackup-${mc}"-*.jar)
     shopt -u nullglob
     if [[ ${#jars[@]} -eq 0 ]]; then
-      echo "[ERROR] No jars matching build/libs/foldbackup-${mc}-*.jar" >&2
+      echo "[ERROR] No jars matching ${mc_build_dir}/libs/foldbackup-${mc}-*.jar" >&2
       exit 1
     fi
+    mkdir -p dist
+    rm -f dist/foldbackup-"${mc}"-*.jar
     for jar in "${jars[@]}"; do
       cp -f "$jar" "dist/"
       ls -lh "dist/$(basename "$jar")"

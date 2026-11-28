@@ -42,8 +42,7 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                 //   add 0 0  → block (0,0)  → chunk [0,0]
                 //   add 16 0 → block (16,0) → chunk [1,0]
                 System.out.println("--- Step 0: Force-load target chunks ---");
-                rcon.sendCommand("/forceload add 0 0");
-                rcon.sendCommand("/forceload add 16 0");
+                forceLoadChunks("minecraft:overworld", 0, 0, 1, 0);
                 System.out.println("  Chunks [0,0] and [1,0] force-loaded");
 
                 // ── 步骤 1：初始化测试方块 ──
@@ -63,9 +62,6 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
 
                 // ── 步骤 2：执行备份 ──
                 System.out.println("--- Step 2: Take backup ---");
-                // 确保世界已保存到磁盘
-                rcon.sendCommand("/save-all");
-                Thread.sleep(1000);
                 String snapshotId = doBackup();
                 System.out.println("  Backup completed, snapshot ID: " + snapshotId);
 
@@ -119,7 +115,7 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
 
                 // ── 步骤 1：强制加载 chunk [2, 0] ──
                 System.out.println("--- Step 1: Force-load chunk [2, 0] ---");
-                rcon.sendCommand("/forceload add 32 0"); // block x=32 → chunk [2,0]
+                forceLoadChunk("minecraft:overworld", 2, 0);
                 System.out.println("  Chunk [2,0] force-loaded");
 
                 // ── 步骤 2：放置箱子 ──
@@ -144,8 +140,6 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
 
                 // ── 步骤 5：执行备份 ──
                 System.out.println("--- Step 5: Take backup ---");
-                rcon.sendCommand("/save-all");
-                Thread.sleep(1000);
                 String snapshotId = doBackup();
                 System.out.println("  Backup completed, snapshot ID: " + snapshotId);
 
@@ -213,16 +207,12 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
 
                 // ── 步骤 1：强制加载目标区块（与场景 B 相同的模式） ──
                 System.out.println("--- Step 1: Force-load chunk [1, 0] ---");
-                rcon.sendCommand("/forceload add 0 0");
-                rcon.sendCommand("/forceload add 16 0");
-                Thread.sleep(500);
+                forceLoadChunks("minecraft:overworld", 0, 0, 1, 0);
                 System.out.println("  Chunk [1,0] force-loaded");
 
                 // ── 步骤 2：执行备份 ──
                 // 此时高 Y section 未分配 → 全空气 → NBT 省略
                 System.out.println("--- Step 2: Take backup (high-Y sections are all-air) ---");
-                rcon.sendCommand("/save-all");
-                Thread.sleep(1000);
                 String snapshotId = doBackup();
                 System.out.println("  Backup completed, snapshot ID: " + snapshotId);
 
@@ -264,13 +254,10 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                 final BlockPos INFO_POS = BlockPos.fromChunk(3, 0, 8, 64, 8);
 
                 System.out.println("--- Step 1: Force-load chunk [3, 0] and place gold_block ---");
-                rcon.sendCommand("/forceload add 48 0");
-                Thread.sleep(500);
+                forceLoadChunk("minecraft:overworld", 3, 0);
                 world.setBlock(INFO_POS, "minecraft:gold_block");
                 assertBlock(INFO_POS, "minecraft:gold_block", "gold_block should be placed");
 
-                rcon.sendCommand("/save-all");
-                Thread.sleep(1000);
                 String snapshotId = doBackup();
 
                 System.out.println("--- Step 2: Verify /foldbackup info ---");
@@ -329,7 +316,7 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                                 deleted = true;
                                 break;
                         }
-                        Thread.sleep(500);
+                        Thread.sleep(50);
                 }
                 assertTrue(deleted, "Snapshot " + toDelete + " was not deleted within timeout. status=" + lastStatus
                                 + ", list=" + lastList);

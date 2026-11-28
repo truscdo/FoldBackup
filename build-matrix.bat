@@ -41,11 +41,12 @@ exit /b !EXIT_CODE!
 
   echo === 构建 FoldBackup for MC %~1 / NeoForge %~2 ===
 
-  if exist build\libs rmdir /s /q build\libs
-  if exist build\classes rmdir /s /q build\classes
-  if exist build\resources rmdir /s /q build\resources
+  set "MC_BUILD_DIR=build\mc-%~1"
+  set "MC_CACHE_DIR=.gradle\project-cache\mc-%~1"
 
   call gradlew.bat assemble --no-configuration-cache ^
+    --project-cache-dir "%MC_CACHE_DIR%" ^
+    -PversionedBuildDir=true ^
     -Pminecraft_version=%~1 ^
     -Pneo_version=%~2 ^
     -Pminecraft_version_range="%~3" ^
@@ -57,23 +58,23 @@ exit /b !EXIT_CODE!
     exit /b !BUILD_ERR!
   )
 
-  if exist dist\%~1 rmdir /s /q dist\%~1
-  mkdir dist\%~1 2>nul
+  if not exist dist mkdir dist
+  if exist "dist\foldbackup-%~1-*.jar" del /q "dist\foldbackup-%~1-*.jar"
 
   set "FOUND=0"
-  for %%J in (build\libs\foldbackup-%~1-*.jar) do (
+  for %%J in (%MC_BUILD_DIR%\libs\foldbackup-%~1-*.jar) do (
     if exist "%%J" (
-      copy /y "%%J" "dist\%~1\" >nul
+      copy /y "%%J" "dist\" >nul
       echo   ^-^> %%~nxJ
       set "FOUND=1"
     )
   )
   if "!FOUND!"=="0" (
-    echo 构建 %~1 成功但未找到产物 build\libs\foldbackup-%~1-*.jar
+    echo 构建 %~1 成功但未找到产物 %MC_BUILD_DIR%\libs\foldbackup-%~1-*.jar
     exit /b 1
   )
 
-  echo === 完成 %~1，产物已归档到 dist\%~1\ ===
+  echo === 完成 %~1，产物已归档到 dist\ ===
   goto :eof
 
 :resolve-jdk25

@@ -1,6 +1,7 @@
 package io.github.truscdo.foldbackup.it;
 
 import java.io.IOException;
+import java.net.ServerSocket;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
@@ -42,15 +43,80 @@ public class ServerProcessManager implements AutoCloseable {
 
     private final Path runDir;
     private final Path projectDir;
+    private final int serverPort;
+    private final int rconPort;
     private Process serverProcess;
 
     /**
      * @param runDir     服务器运行目录（build.gradle 中的 gameDirectory）
      * @param projectDir 项目根目录（gradlew.bat 所在目录）
      */
-    public ServerProcessManager(Path runDir, Path projectDir) {
+    public ServerProcessManager(Path runDir, Path projectDir) throws IOException {
+        int configuredServerPort = Integer.getInteger("foldbackup.serverPort", 0);
+        int configuredRconPort = Integer.getInteger("foldbackup.rconPort", 0);
+        if (configuredServerPort > 0 && configuredRconPort > 0) {
+            if (configuredServerPort == configuredRconPort) {
+                throw new IllegalArgumentException(
+                        "foldbackup.serverPort and foldbackup.rconPort must be distinct: " + configuredServerPort);
+            }
+            this.runDir = runDir;
+            this.projectDir = projectDir;
+            this.serverPort = configuredServerPort;
+            this.rconPort = configuredRconPort;
+            return;
+        }
         this.runDir = runDir;
         this.projectDir = projectDir;
+        if (configuredServerPort > 0) {
+            this.serverPort = configuredServerPort;
+            this.rconPort = allocateFreePortExcluding(configuredServerPort);
+        } else if (configuredRconPort > 0) {
+            this.rconPort = configuredRconPort;
+            this.serverPort = allocateFreePortExcluding(configuredRconPort);
+        } else {
+            int[] ports = allocateDistinctPorts();
+            this.serverPort = ports[0];
+            this.rconPort = ports[1];
+        }
+    }
+
+    public ServerProcessManager(Path runDir, Path projectDir, int serverPort, int rconPort) {
+        this.runDir = runDir;
+        this.projectDir = projectDir;
+        this.serverPort = serverPort;
+        this.rconPort = rconPort;
+    }
+
+    public int getServerPort() {
+        return serverPort;
+    }
+
+    public int getRconPort() {
+        return rconPort;
+    }
+
+    public boolean isAlive() {
+        Process process = serverProcess;
+        return process != null && process.isAlive();
+    }
+
+    private static int[] allocateDistinctPorts() throws IOException {
+        try (ServerSocket gameSocket = new ServerSocket(0);
+             ServerSocket rconSocket = new ServerSocket(0)) {
+            return new int[]{gameSocket.getLocalPort(), rconSocket.getLocalPort()};
+        }
+    }
+
+    private static int allocateFreePortExcluding(int excludedPort) throws IOException {
+        for (int i = 0; i < 10; i++) {
+            try (ServerSocket socket = new ServerSocket(0)) {
+                int port = socket.getLocalPort();
+                if (port != excludedPort) {
+                    return port;
+                }
+            }
+        }
+        throw new IOException("Unable to allocate distinct free port excluding " + excludedPort);
     }
 
     /**
@@ -58,21 +124,22 @@ public class ServerProcessManager implements AutoCloseable {
      * 并等待 RCON 可用。
      */
     public void start() throws Exception {
-        System.out.println("[ServerProcessManager] Starting server at " + runDir);
+        System.out.println("[ServerProcessManager] Starting server at " + runDir
+                + " (server-port=" + serverPort + ", rcon.port=" + rconPort + ")");
 
         // 确保运行目录存在（首次运行或 clean 后 build/integrationTest/run 可能不存在）
         java.nio.file.Files.createDirectories(runDir);
 
         // 生成新的配置文件
         generateEula(runDir);
-        generateServerProperties(runDir);
+        generateServerProperties(runDir, serverPort, rconPort);
 
         // 以子进程方式启动服务器
         startServerProcess();
 
         // 等待 RCON 可用
         Path stdoutLog = runDir.resolve("logs/server-stdout.log");
-        waitForRcon(TestConfig.RCON_HOST, TestConfig.RCON_PORT,
+        waitForRcon(TestConfig.RCON_HOST, rconPort,
                 TestConfig.RCON_PASSWORD, TestConfig.SERVER_STARTUP_TIMEOUT_SEC,
                 serverProcess, stdoutLog);
     }
@@ -110,7 +177,7 @@ public class ServerProcessManager implements AutoCloseable {
             return;
         Exception failure = null;
         try {
-            boolean portClosed = !isPortOpen(TestConfig.RCON_HOST, TestConfig.RCON_PORT);
+            boolean portClosed = !isPortOpen(TestConfig.RCON_HOST, rconPort);
             if (!portClosed) {
                 System.out.println("[ServerProcessManager] Stopping server...");
                 try {
@@ -119,7 +186,7 @@ public class ServerProcessManager implements AutoCloseable {
                     failure = addFailure(failure, e);
                 }
                 // RCON 关闭仅表示开始退出；仍须确认实际服务器 JVM 退出并释放世界锁。
-                portClosed = waitUntil(() -> !isPortOpen(TestConfig.RCON_HOST, TestConfig.RCON_PORT),
+                portClosed = waitUntil(() -> !isPortOpen(TestConfig.RCON_HOST, rconPort),
                         SERVER_STOP_TIMEOUT_MS);
             }
 
@@ -134,7 +201,7 @@ public class ServerProcessManager implements AutoCloseable {
                 }
             }
 
-            portClosed = portClosed || waitUntil(() -> !isPortOpen(TestConfig.RCON_HOST, TestConfig.RCON_PORT),
+            portClosed = portClosed || waitUntil(() -> !isPortOpen(TestConfig.RCON_HOST, rconPort),
                     PROCESS_KILL_TIMEOUT_MS);
             if (!portClosed)
                 failure = addFailure(failure, new IOException(
@@ -202,19 +269,14 @@ public class ServerProcessManager implements AutoCloseable {
     }
 
     /**
-     * 删除生成的世界/仓库目录并重新创建。本方法不拥有可能正在使用固定
-     * 集成测试端口或世界的进程，因此绝不会在此停止或强杀任何活动服务器。
+     * 删除生成的世界/仓库目录并重新创建。通过 {@code runDir/world/session.lock}
+     * 校验当前运行目录未被其他存活服务器占用（端口由各实例动态分配）。
      *
      * <p>
-     * 该方法刻意只在每个集成测试类的首个服务器启动前调用，
+     * 该方法刻意只在测试套件的首个服务器启动前调用，
      * 而不是在测试内部的主动重启期间调用。
      */
     public static void prepareFreshRunDirectory(Path runDir) throws Exception {
-        if (isPortOpen(TestConfig.RCON_HOST, TestConfig.RCON_PORT)) {
-            throw new IOException("RCON port " + TestConfig.RCON_PORT
-                    + " is occupied; refusing to clean the integration-test world");
-        }
-
         if (!waitForWorldUnlocked(runDir, WORLD_LOCK_TIMEOUT_MS)) {
             throw new IOException("World session.lock is still held before integration-test cleanup");
         }
@@ -223,9 +285,9 @@ public class ServerProcessManager implements AutoCloseable {
         Files.createDirectories(runDir);
     }
 
-    private static void stopServerOverRcon() throws IOException {
+    private void stopServerOverRcon() throws IOException {
         try (RconClient rcon = new RconClient(
-                TestConfig.RCON_HOST, TestConfig.RCON_PORT, TestConfig.RCON_PASSWORD)) {
+                TestConfig.RCON_HOST, rconPort, TestConfig.RCON_PASSWORD)) {
             rcon.connect();
             rcon.sendCommand("/stop");
             System.out.println("[ServerProcessManager] /stop sent, waiting for shutdown...");
@@ -273,14 +335,14 @@ public class ServerProcessManager implements AutoCloseable {
         while (System.currentTimeMillis() < deadline) {
             if (condition.getAsBoolean())
                 return true;
-            Thread.sleep(250);
+            Thread.sleep(50);
         }
         return condition.getAsBoolean();
     }
 
     private static boolean isPortOpen(String host, int port) {
         try (var socket = new java.net.Socket()) {
-            socket.connect(new java.net.InetSocketAddress(host, port), 500);
+            socket.connect(new java.net.InetSocketAddress(host, port), 200);
             return true;
         } catch (IOException e) {
             return false;
@@ -365,7 +427,7 @@ public class ServerProcessManager implements AutoCloseable {
                 System.out.println(" (port open)");
                 break;
             }
-            waitOrFailOnExit(process, stdoutLog, 1000);
+            waitOrFailOnExit(process, stdoutLog, 150);
             System.out.print(".");
         }
 
@@ -379,7 +441,7 @@ public class ServerProcessManager implements AutoCloseable {
             } catch (Exception e) {
                 // RCON 尚未就绪
             }
-            waitOrFailOnExit(process, stdoutLog, 500);
+            waitOrFailOnExit(process, stdoutLog, 100);
         }
 
         ensureProcessAlive(process, stdoutLog);
@@ -430,11 +492,16 @@ public class ServerProcessManager implements AutoCloseable {
     }
 
     public static void generateServerProperties(Path dir) throws IOException {
+        generateServerProperties(dir, TestConfig.DEFAULT_SERVER_PORT, TestConfig.RCON_PORT);
+    }
+
+    public static void generateServerProperties(Path dir, int serverPort, int rconPort) throws IOException {
         java.nio.file.Files.createDirectories(dir);
         var f = dir.resolve("server.properties");
         var props = new java.util.Properties();
         props.setProperty("enable-rcon", "true");
-        props.setProperty("rcon.port", String.valueOf(TestConfig.RCON_PORT));
+        props.setProperty("server-port", String.valueOf(serverPort));
+        props.setProperty("rcon.port", String.valueOf(rconPort));
         props.setProperty("rcon.password", TestConfig.RCON_PASSWORD);
         props.setProperty("online-mode", "false");
         props.setProperty("difficulty", "peaceful");
@@ -446,6 +513,11 @@ public class ServerProcessManager implements AutoCloseable {
         props.setProperty("allow-cheats", "true");
         props.setProperty("pvp", "false");
         props.setProperty("enable-command-block", "true");
+        props.setProperty("view-distance", "3");
+        props.setProperty("simulation-distance", "3");
+        props.setProperty("spawn-monsters", "false");
+        props.setProperty("generate-structures", "false");
+        props.setProperty("sync-chunk-writes", "false");
         try (var out = java.nio.file.Files.newOutputStream(f)) {
             props.store(out, "FoldBackup Integration Test - auto-generated");
         }

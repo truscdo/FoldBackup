@@ -21,6 +21,7 @@ import net.minecraft.nbt.LongArrayTag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.List;
@@ -49,7 +50,13 @@ final class IntegrationTestProbeCommand {
                                         .then(Commands.argument("pageSize", IntegerArgumentType.integer(1))
                                                 .executes(ctx -> runListInteractiveProbe(ctx, mod)))))
                         .then(Commands.literal("compat")
-                                .executes(IntegrationTestProbeCommand::runCompatProbe))));
+                                .executes(IntegrationTestProbeCommand::runCompatProbe))
+                        .then(Commands.literal("reload-index")
+                                .executes(ctx -> runReloadIndexProbe(ctx, mod)))
+                        .then(Commands.literal("chunk-ready")
+                                .then(Commands.argument("x", IntegerArgumentType.integer())
+                                        .then(Commands.argument("z", IntegerArgumentType.integer())
+                                                .executes(IntegrationTestProbeCommand::runChunkReadyProbe))))));
     }
 
     /**
@@ -224,6 +231,38 @@ final class IntegrationTestProbeCommand {
             source.sendFailure(Component.literal("COMPAT_PROBE_FAILED: " + e.getMessage()));
             return 0;
         }
+    }
+
+    private static int runReloadIndexProbe(CommandContext<CommandSourceStack> ctx, FoldBackupMod mod) {
+        CommandSourceStack source = ctx.getSource();
+        SnapshotStore store = BackendGuard.requireSnapshotStore(source, mod);
+        if (store == null) {
+            return 0;
+        }
+        try (var ignored = store.beginWrite()) {
+            source.sendSuccess(() -> Component.literal("INDEX_RELOADED"), false);
+            return Command.SINGLE_SUCCESS;
+        } catch (Exception e) {
+            FoldBackupMod.LOG.error("Reload index probe failed", e);
+            source.sendFailure(Component.literal("INDEX_RELOAD_FAILED: " + e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int runChunkReadyProbe(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        ServerLevel level = source.getLevel();
+        int x = IntegerArgumentType.getInteger(ctx, "x");
+        int z = IntegerArgumentType.getInteger(ctx, "z");
+        boolean chunkLoaded = level.getChunkSource().getChunkNow(x, z) != null;
+        boolean entitiesLoaded = level.areEntitiesLoaded(ChunkPosUtil.pack(x, z));
+        if (chunkLoaded && entitiesLoaded) {
+            source.sendSuccess(() -> Component.literal("CHUNK_READY"), false);
+            return Command.SINGLE_SUCCESS;
+        }
+        source.sendFailure(Component.literal(
+                "CHUNK_NOT_READY chunk=" + chunkLoaded + " entities=" + entitiesLoaded));
+        return 0;
     }
 
     private static void check(boolean condition, String message) {

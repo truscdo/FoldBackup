@@ -1,5 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
+set "SCRIPT_PATH=%~f0"
 cd /d "%~dp0"
 chcp 65001 >nul
 
@@ -7,18 +8,92 @@ call :load-env
 set "ORIG_JAVA_HOME=%JAVA_HOME%"
 
 set "ONLY="
+set "JOBS=1"
 set "EXTRA_ARGS="
-set "RAW_ARGS=%*"
-if not "%~1"=="" (
-  set "FIRST_ARG=%~1"
-  if not "!FIRST_ARG:~0,1!"=="-" (
-    set "ONLY=%~1"
-    for /f "tokens=1,* delims= " %%x in ("!RAW_ARGS!") do set "EXTRA_ARGS=%%y"
-  ) else (
-    set "EXTRA_ARGS=!RAW_ARGS!"
+
+:parse_args
+if "%~1"=="" goto :args_done
+set "ARG=%~1"
+  if /i "%ARG%"=="--" (
+    shift
+    goto :collect_extra
   )
+  if /i "%ARG%"=="-h" goto :usage
+  if /i "%ARG%"=="--help" goto :usage
+  if /i "%ARG%"=="-j" (
+    if "%~2"=="" (
+      echo [ERROR] -j 需要一个正整数参数
+      exit /b 1
+    )
+    set "JOBS=%~2"
+    shift
+    shift
+    goto :parse_args
+  )
+  if /i "%ARG%"=="--jobs" (
+    if "%~2"=="" (
+      echo [ERROR] --jobs 需要一个正整数参数
+      exit /b 1
+    )
+    set "JOBS=%~2"
+    shift
+    shift
+    goto :parse_args
+  )
+  if /i "%ARG:~0,7%"=="--jobs=" (
+    set "JOBS=%ARG:~7%"
+    shift
+    goto :parse_args
+  )
+  if /i "%ARG:~0,2%"=="-j" (
+    set "JOBS=%ARG:~2%"
+    shift
+    goto :parse_args
+  )
+  if /i "%ARG%"=="--parallel" (
+    set "NEXT_ARG=%~2"
+    if defined NEXT_ARG (
+      call :is-pos-int "!NEXT_ARG!"
+      if "!IS_POS_INT!"=="1" (
+        set "JOBS=!NEXT_ARG!"
+        shift
+        shift
+        goto :parse_args
+      )
+    )
+    set "JOBS=2"
+    shift
+    goto :parse_args
+  )
+  if /i "%ARG:~0,11%"=="--parallel=" (
+    set "JOBS=%ARG:~11%"
+    shift
+    goto :parse_args
+  )
+  if not defined ONLY if not "!ARG:~0,1!"=="-" (
+    set "ONLY=%~1"
+    shift
+    goto :parse_args
+  )
+  goto :collect_extra
+
+:collect_extra
+if "%~1"=="" goto :args_done
+set "EXTRA_ARGS=!EXTRA_ARGS! %1"
+shift
+goto :collect_extra
+
+:args_done
+call :is-pos-int "%JOBS%"
+if not "%IS_POS_INT%"=="1" (
+  echo [ERROR] 并发数必须为正整数，当前值: %JOBS%
+  exit /b 1
 )
 
+if defined ONLY goto :run_serial
+if %JOBS% GTR 1 goto :run_parallel
+
+:run_serial
 set "MATCHED=0"
 set "EXIT_CODE=0"
 for /f "usebackq eol=# tokens=1-5 delims=|" %%a in ("%~dp0version-matrix.txt") do (
@@ -32,6 +107,55 @@ if not "%ONLY%"=="" if "!MATCHED!"=="0" (
   echo [ERROR] 未在 version-matrix.txt 中找到版本: %ONLY%
   exit /b 1
 )
+goto :eof
+
+:run_parallel
+set "VERSIONS="
+for /f "usebackq eol=# tokens=1-5 delims=|" %%a in ("%~dp0version-matrix.txt") do (
+  if defined VERSIONS (
+    set "VERSIONS=!VERSIONS!,%%a"
+  ) else (
+    set "VERSIONS=%%a"
+  )
+)
+if not defined VERSIONS (
+  echo [ERROR] version-matrix.txt 未包含任何 MC 版本
+  exit /b 1
+)
+
+set "RUN_IT_SCRIPT=%SCRIPT_PATH%"
+set "RUN_IT_VERSIONS=%VERSIONS%"
+set "RUN_IT_EXTRA_ARGS=%EXTRA_ARGS%"
+set "RUN_IT_JOBS=%JOBS%"
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $q=[char]34; $scriptPath=$env:RUN_IT_SCRIPT; $versions=$env:RUN_IT_VERSIONS -split ',' | Where-Object { $_ -ne '' }; $extra=$env:RUN_IT_EXTRA_ARGS; $maxJobs=[Math]::Min([int]$env:RUN_IT_JOBS, $versions.Count); $allSw=[System.Diagnostics.Stopwatch]::StartNew(); Write-Host ('=== 并发执行 integrationTest (并发度: ' + $maxJobs + ', 版本: ' + ($versions -join ', ') + ') ==='); $queue=[System.Collections.Generic.Queue[string]]::new([string[]]$versions); $running=[System.Collections.Generic.List[object]]::new(); $results=[System.Collections.Generic.List[object]]::new(); try { while ($queue.Count -gt 0 -or $running.Count -gt 0) { while ($queue.Count -gt 0 -and $running.Count -lt $maxJobs) { $ver=$queue.Dequeue(); $mcDir=Join-Path (Get-Location) ('build\mc-' + $ver); [void](New-Item -ItemType Directory -Force -Path $mcDir); $log=Join-Path $mcDir 'run-it.log'; $inner=$q + $scriptPath + $q + ' ' + $ver + $(if ($extra) { ' ' + $extra } else { '' }); $cmdArgs='/d /c ' + $q + $inner + ' > ' + $q + $log + $q + ' 2>&1' + $q; $psi=[System.Diagnostics.ProcessStartInfo]::new('cmd.exe', $cmdArgs); $psi.UseShellExecute=$false; $psi.WorkingDirectory=(Get-Location).Path; $sw=[System.Diagnostics.Stopwatch]::StartNew(); $proc=[System.Diagnostics.Process]::Start($psi); Write-Host ('[START] MC ' + $ver + ' (pid=' + $proc.Id + ', log=build/mc-' + $ver + '/run-it.log)'); $running.Add([PSCustomObject]@{ Version=$ver; Process=$proc; Watch=$sw; Log=$log }) }; Start-Sleep -Milliseconds 250; for ($i=$running.Count-1; $i -ge 0; $i--) { $it=$running[$i]; if ($it.Process.HasExited) { $it.Watch.Stop(); $code=$it.Process.ExitCode; $sec=[Math]::Round($it.Watch.Elapsed.TotalSeconds, 2); if ($code -eq 0) { Write-Host ('[PASS]  MC ' + $it.Version + ' (' + $sec + 's)') } else { Write-Host ('[FAIL]  MC ' + $it.Version + ' exit=' + $code + ' (' + $sec + 's)') }; $results.Add([PSCustomObject]@{ Version=$it.Version; ExitCode=$code; Seconds=$sec; Log=$it.Log }); $running.RemoveAt($i) } } } } finally { foreach ($it in $running) { if (-not $it.Process.HasExited) { & taskkill /PID $it.Process.Id /T /F 2>$null | Out-Null } } }; $allSw.Stop(); Write-Host ('=== 并发执行汇总 (总墙钟: ' + [Math]::Round($allSw.Elapsed.TotalSeconds, 2) + 's) ==='); foreach ($r in $results) { $st=if ($r.ExitCode -eq 0) { 'PASS' } else { 'FAIL(' + $r.ExitCode + ')' }; Write-Host ('  ' + $r.Version + ' : ' + $st + ' - ' + $r.Seconds + 's (log: build/mc-' + $r.Version + '/run-it.log)') }; $failed=$results | Where-Object { $_.ExitCode -ne 0 }; if ($failed) { foreach ($f in $failed) { Write-Host ('--- ' + $f.Version + ' 失败日志末尾 40 行 (' + $f.Log + ') ---'); if (Test-Path $f.Log) { Get-Content -Path $f.Log -Encoding UTF8 -Tail 40 | ForEach-Object { Write-Host $_ } } }; exit 1 }"
+exit /b %errorlevel%
+
+:usage
+echo 用法:
+echo   run-it.bat [MC_VERSION] [选项 / --] [Gradle 参数...]
+echo.
+echo 选项:
+echo   -j N, --jobs N       并发执行 version-matrix.txt 中的多个 MC 版本（默认 1）
+echo   --parallel [N]       等同于 --jobs N（省略 N 时默认 2）
+echo   --                   停止解析脚本选项，剩余参数原样透传给 Gradle
+echo   -h, --help           显示此帮助信息
+echo.
+echo 示例:
+echo   run-it.bat                      串行运行全部版本（保留按版本隔离的增量缓存）
+echo   run-it.bat 1.21.11              仅运行 1.21.11
+echo   run-it.bat 1.21.1 --tests "*Poi*"
+echo   run-it.bat --tests "*Poi*"
+echo   run-it.bat -j 2                 以 2 并发跑完所有版本
+exit /b 0
+
+:is-pos-int
+set "IS_POS_INT=0"
+set "TEST_NUM=%~1"
+if not defined TEST_NUM goto :eof
+if "!TEST_NUM:~0,1!"=="0" goto :eof
+for /f "delims=0123456789" %%x in ("!TEST_NUM!") do goto :eof
+set "IS_POS_INT=1"
 goto :eof
 
 :abort
@@ -51,13 +175,15 @@ exit /b !EXIT_CODE!
 
   echo === integrationTest for MC %~1 / NeoForge %~2 ===
 
-  if exist build\classes rmdir /s /q build\classes
-  if exist build\libs rmdir /s /q build\libs
-  if exist build\resources rmdir /s /q build\resources
-  if exist build\reports\integrationTest\%~1 rmdir /s /q build\reports\integrationTest\%~1
-  if exist build\test-results\integrationTest\%~1 rmdir /s /q build\test-results\integrationTest\%~1
+  set "MC_BUILD_DIR=build\mc-%~1"
+  set "MC_CACHE_DIR=.gradle\project-cache\mc-%~1"
+  if exist "%MC_BUILD_DIR%\reports\integrationTest\%~1" rmdir /s /q "%MC_BUILD_DIR%\reports\integrationTest\%~1"
+  if exist "%MC_BUILD_DIR%\test-results\integrationTest\%~1" rmdir /s /q "%MC_BUILD_DIR%\test-results\integrationTest\%~1"
 
-  call gradlew.bat integrationTest --no-configuration-cache %EXTRA_ARGS% ^
+  call gradlew.bat integrationTest --no-configuration-cache ^
+    --project-cache-dir "%MC_CACHE_DIR%" ^
+    -PversionedBuildDir=true ^
+    %EXTRA_ARGS% ^
     -Pminecraft_version=%~1 ^
     -Pneo_version=%~2 ^
     -Pminecraft_version_range="%~3" ^

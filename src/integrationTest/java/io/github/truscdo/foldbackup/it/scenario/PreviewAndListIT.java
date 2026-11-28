@@ -9,8 +9,11 @@ import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 跨版本验证 Preview 数据解析/发包过滤、交互式快照列表分页以及基础兼容工具。 */
+/** 跨版本验证 Preview 数据解析/发包过滤、交互式快照列表分页以及基础兼容工具（隔离区 {@code chunkZ = 12}）。 */
 public class PreviewAndListIT extends IntegrationTestBase {
+
+    private static final int CHUNK_Z = 12;
+    private static final int Z0 = CHUNK_Z << 4;
 
     private static final Pattern PAGE_FRACTION = Pattern.compile("page=(\\d+)/(\\d+)");
     private static final Pattern DATA_VERSION = Pattern.compile("dataVersion=(\\d+)");
@@ -18,30 +21,24 @@ public class PreviewAndListIT extends IntegrationTestBase {
 
     @Test
     void previewPipelineAndPacketFilterWorkAcrossVersions() throws Exception {
-        disableMobSpawning();
-        disableRandomTicks();
-        rcon.sendCommand("/forceload add 0 0 31 15");
-        Thread.sleep(1000);
+        forceLoadChunks("minecraft:overworld", 0, CHUNK_Z, 1, CHUNK_Z);
 
-        rcon.sendCommand("/fill 8 99 8 11 103 11 minecraft:air");
-        rcon.sendCommand("/kill @e[distance=0..,type=!minecraft:player,x=0,y=-64,z=0,dx=15,dy=512,dz=15]");
-        Thread.sleep(1100);
+        rcon.sendCommand("/fill 8 99 " + (Z0 + 8) + " 11 103 " + (Z0 + 11) + " minecraft:air");
+        clearEntitiesInBox("minecraft:overworld", 0, -64, Z0, 15, 512, 15);
 
-        BlockPos changedPos = new BlockPos(8, 100, 8);
-        BlockPos removedPos = new BlockPos(8, 101, 8);
-        BlockPos addedPos = new BlockPos(8, 102, 8);
-        BlockPos chestPos = new BlockPos(9, 100, 8);
+        BlockPos changedPos = new BlockPos(8, 100, Z0 + 8);
+        BlockPos removedPos = new BlockPos(8, 101, Z0 + 8);
+        BlockPos addedPos = new BlockPos(8, 102, Z0 + 8);
+        BlockPos chestPos = new BlockPos(9, 100, Z0 + 8);
 
         world.setBlock(changedPos, "minecraft:gold_block");
         world.setBlock(addedPos, "minecraft:iron_block");
         world.setBlock(chestPos, "minecraft:chest");
         world.mergeBlockData(chestPos,
                 "{Items:[{Slot:0,id:\"minecraft:diamond\",count:1}]," + customNameNbt("preview-before") + "}");
-        rcon.sendCommand("/summon minecraft:armor_stand 10 101 8 {Tags:[\"preview_old\"],NoGravity:1b}");
-        Thread.sleep(500);
+        rcon.sendCommand("/summon minecraft:armor_stand 10 101 " + (Z0 + 8)
+                + " {Tags:[\"preview_old\"],NoGravity:1b}");
 
-        rcon.sendCommand("/save-all");
-        Thread.sleep(1000);
         String snapshotId = doBackup();
 
         world.setBlock(changedPos, "minecraft:diamond_block");
@@ -50,14 +47,13 @@ public class PreviewAndListIT extends IntegrationTestBase {
         world.mergeBlockData(chestPos,
                 "{Items:[{Slot:0,id:\"minecraft:emerald\",count:5}]," + customNameNbt("preview-after") + "}");
         rcon.sendCommand("/kill @e[distance=0..,tag=preview_old]");
-        rcon.sendCommand("/summon minecraft:marker 10 101 8 {Tags:[\"preview_new\"]}");
-        Thread.sleep(500);
+        rcon.sendCommand("/summon minecraft:marker 10 101 " + (Z0 + 8) + " {Tags:[\"preview_new\"]}");
 
-        String nonPlayerReject = rcon.sendCommand("/foldbackup preview from " + snapshotId + " at 0 0");
+        String nonPlayerReject = rcon.sendCommand("/foldbackup preview from " + snapshotId + " at 0 " + CHUNK_Z);
         assertTrue(nonPlayerReject.toLowerCase(java.util.Locale.ROOT).contains("player"), nonPlayerReject);
         assertFalse(nonPlayerReject.contains("Summary"), nonPlayerReject);
 
-        String probe = rcon.sendCommand("/foldbackup _test preview " + snapshotId + " 0 0 100");
+        String probe = rcon.sendCommand("/foldbackup _test preview " + snapshotId + " 0 " + CHUNK_Z + " 100");
         assertTrue(probe.contains("PREVIEW_PROBE_OK"), probe);
         Matcher blocks = BLOCKS_COUNTS.matcher(probe);
         assertTrue(blocks.find(), probe);
@@ -125,9 +121,8 @@ public class PreviewAndListIT extends IntegrationTestBase {
             if (info.replaceAll("§.", "").contains(expectedLine)) {
                 return;
             }
-            Thread.sleep(250);
+            Thread.sleep(50);
         }
         fail("Timed out waiting for '" + expectedLine + "' on " + snapshotId + ": " + info);
     }
 }
-

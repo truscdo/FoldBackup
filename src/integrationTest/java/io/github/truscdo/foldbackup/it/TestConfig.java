@@ -13,7 +13,10 @@ public final class TestConfig {
     /** RCON 服务器地址。 */
     public static final String RCON_HOST = "127.0.0.1";
 
-    /** RCON 端口（Minecraft 默认 RCON 端口）。 */
+    /** 默认 Minecraft 游戏端口（集成测试默认由 ServerProcessManager 动态分配）。 */
+    public static final int DEFAULT_SERVER_PORT = 25565;
+
+    /** 默认 RCON 端口（集成测试默认由 ServerProcessManager 动态分配空闲端口）。 */
     public static final int RCON_PORT = 25575;
 
     /** 在生成的 server.properties 中定义的 RCON 密码。 */
