@@ -48,7 +48,7 @@ public class WorldEditor {
      * 检查指定位置的方块是否为期望的 ID，
      * 使用 {@code /execute if block}。
      *
-     * @return 命令响应，方块匹配时返回空字符串
+     * @return 命令响应，方块匹配成功时包含 {@code "Test passed"}，不匹配时返回空字符串
      */
     public String checkBlock(BlockPos pos, String blockId) throws IOException {
         return rcon.sendCommand(String.format("/execute if block %d %d %d %s", pos.x(), pos.y(), pos.z(), blockId));

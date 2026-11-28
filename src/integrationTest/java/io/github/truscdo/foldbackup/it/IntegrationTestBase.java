@@ -9,6 +9,9 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Locale;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
 /**
  * 集成测试基类，用于需要运行 NeoForge 服务器的测试。
  *
@@ -42,6 +45,7 @@ public abstract class IntegrationTestBase {
         runDir = TestConfig.getServerDir();
 
         System.out.println("=== IntegrationTestBase Setup ===");
+        System.out.println("  MC version:  " + TestConfig.getMinecraftVersion());
         System.out.println("  project dir: " + projectDir);
         System.out.println("  run dir:     " + runDir);
 
@@ -100,7 +104,10 @@ public abstract class IntegrationTestBase {
         if (runDir == null || !java.nio.file.Files.isDirectory(runDir.resolve("logs")))
             return;
         Path destination = Path.of(System.getProperty("foldbackup.buildDir", "build"))
-                .resolve("reports/integrationTest/artifacts").resolve(getClass().getSimpleName());
+                .resolve("reports/integrationTest")
+                .resolve(TestConfig.getMinecraftVersion())
+                .resolve("artifacts")
+                .resolve(getClass().getSimpleName());
         java.nio.file.Files.createDirectories(destination);
         try (var files = java.nio.file.Files.list(runDir.resolve("logs"))) {
             for (Path file : files.filter(java.nio.file.Files::isRegularFile).toList())
@@ -115,9 +122,9 @@ public abstract class IntegrationTestBase {
     private void verifyModLoaded() throws IOException {
         String status = rcon.sendCommand("/foldbackup status");
         System.out.println("  Mod status: " + status);
-        if (status.contains("Unknown") || status.contains("unknown command")) {
-            System.err.println("  WARNING: /foldbackup command not found.");
-            System.err.println("  The mod may not be loaded correctly.");
+        if (status == null || status.isBlank()
+                || status.contains("Unknown") || status.contains("unknown command")) {
+            fail("FoldBackup mod does not appear to be loaded (/foldbackup status returned: '" + status + "')");
         }
     }
 
@@ -179,5 +186,46 @@ public abstract class IntegrationTestBase {
     private static String taskToken(String status) {
         var matcher = java.util.regex.Pattern.compile("bak-\\d+").matcher(status);
         return matcher.find() ? matcher.group() : "";
+    }
+
+    protected Path overworldDir() {
+        return TestConfig.getOverworldDir(worldDir);
+    }
+
+    protected String overworldSubPath() {
+        return TestConfig.getOverworldSubPath();
+    }
+
+    protected void disableMobSpawning() throws IOException {
+        rcon.sendCommand(TestConfig.usesSnakeCaseGameRules()
+                ? "/gamerule minecraft:spawn_mobs false"
+                : "/gamerule doMobSpawning false");
+    }
+
+    protected void disableRandomTicks() throws IOException {
+        rcon.sendCommand(TestConfig.usesSnakeCaseGameRules()
+                ? "/gamerule minecraft:random_tick_speed 0"
+                : "/gamerule randomTickSpeed 0");
+        rcon.sendCommand("/weather clear");
+    }
+
+    protected static String customNameNbt(String text) {
+        return TestConfig.usesSnbtTextComponents()
+                ? "CustomName:\"" + text + "\""
+                : "CustomName:'{\"text\":\"" + text + "\"}'";
+    }
+
+    protected void assertBlock(BlockPos pos, String blockId, String message) throws IOException {
+        String check = world.checkBlock(pos, blockId);
+        assertTrue(check.toLowerCase(Locale.ROOT).contains("passed"),
+                message + " (pos=" + pos + ", expected=" + blockId + ", got='" + check + "')");
+    }
+
+    protected void assertBlockInDimension(String dimension, BlockPos pos, String blockId, String message)
+            throws IOException {
+        String check = rcon.sendCommand("execute in " + dimension + " run execute if block "
+                + pos.x() + " " + pos.y() + " " + pos.z() + " " + blockId);
+        assertTrue(check.toLowerCase(Locale.ROOT).contains("passed"),
+                message + " (dim=" + dimension + ", pos=" + pos + ", expected=" + blockId + ", got='" + check + "')");
     }
 }

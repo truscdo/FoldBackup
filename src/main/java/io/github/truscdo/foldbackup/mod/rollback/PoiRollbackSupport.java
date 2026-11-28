@@ -1,19 +1,16 @@
 package io.github.truscdo.foldbackup.mod.rollback;
 
 import io.github.truscdo.foldbackup.core.LogUtil;
-import io.github.truscdo.foldbackup.core.format.ChunkCoordinates;
 import io.github.truscdo.foldbackup.mod.ChunkPosUtil;
+import io.github.truscdo.foldbackup.mod.compat.EntityCompat;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiRecord;
 import net.minecraft.world.entity.ai.village.poi.PoiType;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
-import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -21,12 +18,9 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.function.BiPredicate;
 
 /**
  * Rebuilds the target chunk's POI records after a chunk rollback.
@@ -144,30 +138,10 @@ final class PoiRollbackSupport {
                 chunkPos.getMaxBlockX() + 1 + HOLDER_RADIUS_BLOCKS,
                 maxYExclusive,
                 chunkPos.getMaxBlockZ() + 1 + HOLDER_RADIUS_BLOCKS);
-        List<Villager> villagers = level.getEntitiesOfClass(
-                Villager.class, area, villager -> !villager.isRemoved());
 
         int targetChunkX = ChunkPosUtil.x(chunkPos);
         int targetChunkZ = ChunkPosUtil.z(chunkPos);
-        Map<BlockPos, Integer> counts = new HashMap<>();
-        for (Villager villager : villagers) {
-            Set<BlockPos> counted = new HashSet<>();
-            for (Map.Entry<MemoryModuleType<GlobalPos>, BiPredicate<Villager, Holder<PoiType>>> memory
-                    : Villager.POI_MEMORIES.entrySet()) {
-                var position = villager.getBrain().getMemory(memory.getKey());
-                if (position.isEmpty()) continue;
-                GlobalPos globalPos = position.get();
-                if (!globalPos.dimension().equals(level.dimension())) continue;
-                BlockPos pos = globalPos.pos();
-                if (ChunkCoordinates.blockToChunk(pos.getX()) != targetChunkX
-                        || ChunkCoordinates.blockToChunk(pos.getZ()) != targetChunkZ) continue;
-                var type = poiManager.getType(pos);
-                if (type.isEmpty() || !memory.getValue().test(villager, type.get())) continue;
-                // One villager holds at most one ticket at a given position.
-                if (counted.add(pos)) counts.merge(pos, 1, Integer::sum);
-            }
-        }
-        return counts;
+        return EntityCompat.countVillagerPoiHolders(level, area, targetChunkX, targetChunkZ, poiManager);
     }
 
     /**

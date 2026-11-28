@@ -1,0 +1,9 @@
+# FoldBackup 版本矩阵（唯一数据源，供 build.gradle / build-matrix.bat / build-matrix.sh / run-it.bat / release.yml 共同读取）
+# 格式：mc|neo|mcRange|java|overlays
+# - mcRange 一律精确匹配：mod 按版本专属源集逐版本编译，避免 FML 在未验证版本上放行加载。
+# - java：编译与运行该 MC 版本所需的 JDK 主版本（21 或 25）；coreMain/CLI/TUI 始终以 Java 21 字节码编译。
+# - overlays：按优先级从低到高用逗号分隔的兼容源集目录名（src/<overlay>/java），无覆盖填 -。
+1.21.1|21.1.1|[1.21.1]|21|-
+1.21.11|21.11.45|[1.21.11]|21|neo-1.21.11
+26.1.2|26.1.2.71|[26.1.2]|25|neo-1.21.11
+26.2|26.2.0.57|[26.2]|25|neo-1.21.11,neo-26.2

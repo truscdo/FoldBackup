@@ -28,10 +28,12 @@ public class EntityRollbackIT extends IntegrationTestBase {
     }
 
     @Test void restoresIdentityNbtPassengersAndLeavesNeighborsInEveryDimension() throws Exception {
-        rcon.sendCommand("/gamerule doMobSpawning false");
+        disableMobSpawning();
         for (String dim : new String[]{"minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"}) {
             load(dim, 160);
-            command(dim, "summon minecraft:pig 168 100 8 {Tags:[\"rollback_root\"],NoAI:1b,NoGravity:1b,Rotation:[45f,10f],CustomName:'{\"text\":\"before\"}',Passengers:[{id:\"minecraft:armor_stand\",Tags:[\"rollback_passenger\"],NoGravity:1b,Invisible:1b}]}");
+            command(dim, "summon minecraft:pig 168 100 8 {Tags:[\"rollback_root\"],NoAI:1b,NoGravity:1b,Rotation:[45f,10f],"
+                    + customNameNbt("before")
+                    + ",Passengers:[{id:\"minecraft:armor_stand\",Tags:[\"rollback_passenger\"],NoGravity:1b,Invisible:1b}]}");
             command(dim, "summon minecraft:marker 184 100 8 {Tags:[\"rollback_neighbor\"]}");
             Thread.sleep(300);
             String rootId = command(dim, "data get entity @e[distance=0..,tag=rollback_root,limit=1] UUID");
@@ -85,7 +87,7 @@ public class EntityRollbackIT extends IntegrationTestBase {
         String snapshot = doBackup();
         command(dim, "ride @e[distance=0..,tag=conflicting_passenger,limit=1] dismount");
         command(dim, "execute as @e[distance=0..,tag=conflicting_passenger] in " + other + " run tp @s 296 100 8");
-        command(dim, "data merge entity @e[distance=0..,tag=protected_root,limit=1] {CustomName:'{\"text\":\"preserved\"}'}");
+        command(dim, "data merge entity @e[distance=0..,tag=protected_root,limit=1] {" + customNameNbt("preserved") + "}");
         command(dim, "kill @e[distance=0..,tag=independent_restore]");
         command(dim, "setblock 296 99 8 minecraft:diamond_block");
         String response = rollback(dim, 18, 0, snapshot);
@@ -101,7 +103,7 @@ public class EntityRollbackIT extends IntegrationTestBase {
     @Test void cliRestoresSameIdentityAfterServerRestartAndRefusesRunningWorld() throws Exception {
         String dim = "minecraft:overworld";
         load(dim, 224);
-        command(dim, "summon minecraft:armor_stand 232 100 8 {Tags:[\"rollback_cli\"],NoGravity:1b,CustomName:'{\"text\":\"offline\"}'}");
+        command(dim, "summon minecraft:armor_stand 232 100 8 {Tags:[\"rollback_cli\"],NoGravity:1b," + customNameNbt("offline") + "}");
         String id = command(dim, "data get entity @e[distance=0..,tag=rollback_cli,limit=1] UUID");
         String snapshot = doBackup();
         command(dim, "kill @e[distance=0..,tag=rollback_cli]");
@@ -128,17 +130,17 @@ public class EntityRollbackIT extends IntegrationTestBase {
 
         Path root = runDir.resolve("foldbackups");
         assertEquals(0, cli("extract", "--output", root.resolve(".foldbackup-cli").toString()));
-        String[] args = {"snapshot", "rollback", snapshot, "--world", worldDir.toString(),
+        String[] args = {"snapshot", "rollback", snapshot, "--world", overworldDir().toString(),
                 "--chunk", "14", "0", "--yes", "--snapshot-root", root.toString(),
                 "--lib", root.resolve(".foldbackup-cli").toString()};
         assertNotEquals(0, cli(args), "CLI must refuse a running world");
         rcon.close(); serverManager.close();
         assertEquals(0, cli(args), Files.readString(runDir.resolve("entity-cli-output.log")));
-        assertEquals(0, cli("snapshot", "rollback", scopeSnapshot, "--world", worldDir.toString(),
+        assertEquals(0, cli("snapshot", "rollback", scopeSnapshot, "--world", overworldDir().toString(),
                 "--chunk", "24", "0", "--scope", "blocks", "--yes",
                 "--snapshot-root", root.toString(), "--lib", root.resolve(".foldbackup-cli").toString()),
                 Files.readString(runDir.resolve("entity-cli-output.log")));
-        assertEquals(0, cli("snapshot", "rollback", scopeSnapshot, "--world", worldDir.toString(),
+        assertEquals(0, cli("snapshot", "rollback", scopeSnapshot, "--world", overworldDir().toString(),
                 "--chunk", "26", "0", "--scope", "entities", "--yes",
                 "--snapshot-root", root.toString(), "--lib", root.resolve(".foldbackup-cli").toString()),
                 Files.readString(runDir.resolve("entity-cli-output.log")));
@@ -156,7 +158,9 @@ public class EntityRollbackIT extends IntegrationTestBase {
     }
 
     private int cli(String... args) throws Exception {
-        List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        String javaExe = Path.of(System.getProperty("java.home"), "bin", isWindows ? "java.exe" : "java").toString();
+        List<String> command = new ArrayList<>(List.of(javaExe,
                 "-jar", System.getProperty("foldbackup.fatJar")));
         command.addAll(Arrays.asList(args));
         Process process = new ProcessBuilder(command).redirectErrorStream(true)
@@ -207,7 +211,7 @@ public class EntityRollbackIT extends IntegrationTestBase {
 
     @Test void blocksScopeRestoresBlocksAndPreservesLiveEntities() throws Exception {
         String dim = "minecraft:overworld";
-        rcon.sendCommand("/gamerule doMobSpawning false");
+        disableMobSpawning();
         load(dim, 320);
         command(dim, "setblock 328 99 8 minecraft:gold_block");
         command(dim, "summon minecraft:armor_stand 328 100 8 {Tags:[\"scope_blocks_old\"],NoGravity:1b}");
@@ -226,7 +230,7 @@ public class EntityRollbackIT extends IntegrationTestBase {
 
     @Test void entitiesScopeRestoresEntitiesAndLeavesBlocksUntouched() throws Exception {
         String dim = "minecraft:overworld";
-        rcon.sendCommand("/gamerule doMobSpawning false");
+        disableMobSpawning();
         load(dim, 352);
         command(dim, "setblock 360 99 8 minecraft:gold_block");
         command(dim, "summon minecraft:armor_stand 360 100 8 {Tags:[\"scope_entities_old\"],NoGravity:1b}");
@@ -248,7 +252,8 @@ public class EntityRollbackIT extends IntegrationTestBase {
         var blobs = new io.github.truscdo.foldbackup.core.store.BlobStore(runDir.resolve("foldbackups"), 6);
         long sourceEpoch = store.resolveEpoch(original);
         var source = store.loadSnapshot(sourceEpoch);
-        var resolved = io.github.truscdo.foldbackup.core.rollback.ChunkRollbackSupport.resolveEntities(source, blobs, 16, 0, "");
+        var resolved = io.github.truscdo.foldbackup.core.rollback.ChunkRollbackSupport.resolveEntities(
+                source, blobs, 16, 0, overworldSubPath());
         byte[] raw = resolved.snapshot().nbt();
         byte[] from = (variant.equals("type") ? "minecraft:marker" : "UUID").getBytes(java.nio.charset.StandardCharsets.UTF_8);
         byte[] to = (variant.equals("type") ? "missingxx:marker" : "BAD!").getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -276,9 +281,10 @@ public class EntityRollbackIT extends IntegrationTestBase {
         }
         String hash = io.github.truscdo.foldbackup.core.HashUtil.xxHash128Hex(lrh);
         String path = blobs.storeLrh(hash, lrh);
+        String entitiesFile = overworldSubPath() + "entities/r.0.0.mca";
         var entries = new ArrayList<>(source.getRegions());
-        entries.removeIf(e -> e.getFilename().equals("entities/r.0.0.mca"));
-        entries.add(new io.github.truscdo.foldbackup.core.store.RegionEntry("entities/r.0.0.mca", hash, path, lrh.length, raw.length));
+        entries.removeIf(e -> e.getFilename().equals(entitiesFile));
+        entries.add(new io.github.truscdo.foldbackup.core.store.RegionEntry(entitiesFile, hash, path, lrh.length, raw.length));
         long epochSeconds = sourceEpoch - 86400;
         String id = io.github.truscdo.foldbackup.core.store.SnapshotStore.generateSnapshotId(epochSeconds);
         while (store.loadSnapshot(epochSeconds) != null || store.listSnapshots().contains(id)) {

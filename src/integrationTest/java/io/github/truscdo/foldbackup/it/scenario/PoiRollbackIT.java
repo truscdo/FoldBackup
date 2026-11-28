@@ -29,7 +29,7 @@ public class PoiRollbackIT extends IntegrationTestBase {
 
     @Test
     void rollbackRestoresPoiColumnAndChargesVillagerTicket() throws Exception {
-        rcon.sendCommand("/gamerule doMobSpawning false");
+        disableMobSpawning();
         // Chunks [0,0] and [1,0]: target chunk and its untouched neighbor.
         rcon.sendCommand("/forceload add 0 0 31 15");
         Thread.sleep(1000);
@@ -58,7 +58,7 @@ public class PoiRollbackIT extends IntegrationTestBase {
         rcon.sendCommand("/save-all flush");
         Thread.sleep(1500);
 
-        Path poiFile = worldDir.resolve("poi/r.0.0.mca");
+        Path poiFile = overworldDir().resolve("poi/r.0.0.mca");
         assertTrue(Files.exists(poiFile), "POI region file should exist: " + poiFile);
         List<PoiRecord> records = readPoiRecords(poiFile, 0, 0);
         System.out.println("  Target POI records: " + records);
@@ -81,7 +81,7 @@ public class PoiRollbackIT extends IntegrationTestBase {
 
     @Test
     void rollbackClearsStalePoiRecordAndRebuildsJobSitePoi() throws Exception {
-        rcon.sendCommand("/gamerule doMobSpawning false");
+        disableMobSpawning();
         loadChunk(4, 0);
         rcon.sendCommand("/setblock 72 64 8 minecraft:stone");
         String snapshot = doBackup();
@@ -107,7 +107,7 @@ public class PoiRollbackIT extends IntegrationTestBase {
 
     @Test
     void rollbackCountsTicketsFromPostRollbackVillagersOnly() throws Exception {
-        rcon.sendCommand("/gamerule doMobSpawning false");
+        disableMobSpawning();
         loadChunk(8, 0);
         rcon.sendCommand("/setblock 136 64 8 minecraft:bell");
         rcon.sendCommand("/setblock 140 64 8 minecraft:bell");
@@ -148,7 +148,7 @@ public class PoiRollbackIT extends IntegrationTestBase {
 
     @Test
     void rollbackReleasesNeighborPoiTicketOfReplacedVillager() throws Exception {
-        rcon.sendCommand("/gamerule doMobSpawning false");
+        disableMobSpawning();
         loadChunk(12, 0);
         loadChunk(13, 0);
         // A sealed room keeps the villager in place and gives it a path to the bell.
@@ -178,7 +178,7 @@ public class PoiRollbackIT extends IntegrationTestBase {
 
     @Test
     void blocksScopeRebuildsPoiAndChargesLivePreservedVillager() throws Exception {
-        rcon.sendCommand("/gamerule doMobSpawning false");
+        disableMobSpawning();
         loadChunk(16, 0);
         rcon.sendCommand("/setblock 264 64 8 minecraft:bell");
         Thread.sleep(500);
@@ -203,7 +203,7 @@ public class PoiRollbackIT extends IntegrationTestBase {
 
     @Test
     void entitiesScopeRecomputesExistingPoiTicketsAndReleasesNeighborClaim() throws Exception {
-        rcon.sendCommand("/gamerule doMobSpawning false");
+        disableMobSpawning();
         loadChunk(20, 0);
         loadChunk(21, 0);
 
@@ -318,7 +318,7 @@ public class PoiRollbackIT extends IntegrationTestBase {
     }
 
     private PoiRecord findPoi(int chunkX, int chunkZ, int x, int y, int z) throws IOException {
-        Path poiFile = worldDir.resolve("poi/r." + (chunkX >> 5) + "." + (chunkZ >> 5) + ".mca");
+        Path poiFile = overworldDir().resolve("poi/r." + (chunkX >> 5) + "." + (chunkZ >> 5) + ".mca");
         assertTrue(Files.exists(poiFile), "POI region file should exist: " + poiFile);
         for (PoiRecord record : readPoiRecords(poiFile, chunkX, chunkZ)) {
             if (record.x == x && record.y == y && record.z == z) return record;

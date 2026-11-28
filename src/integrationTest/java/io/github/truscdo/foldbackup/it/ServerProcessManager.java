@@ -71,8 +71,10 @@ public class ServerProcessManager implements AutoCloseable {
         startServerProcess();
 
         // 等待 RCON 可用
+        Path stdoutLog = runDir.resolve("logs/server-stdout.log");
         waitForRcon(TestConfig.RCON_HOST, TestConfig.RCON_PORT,
-                TestConfig.RCON_PASSWORD, TestConfig.SERVER_STARTUP_TIMEOUT_SEC);
+                TestConfig.RCON_PASSWORD, TestConfig.SERVER_STARTUP_TIMEOUT_SEC,
+                serverProcess, stdoutLog);
     }
 
     /** 使用已生成的 devlaunch 参数，持有实际服务器 JVM 的进程。 */
@@ -347,27 +349,29 @@ public class ServerProcessManager implements AutoCloseable {
 
     public static void waitForRcon(String host, int port, String password, int timeoutSeconds)
             throws InterruptedException {
+        waitForRcon(host, port, password, timeoutSeconds, null, null);
+    }
+
+    private static void waitForRcon(String host, int port, String password, int timeoutSeconds,
+            Process process, Path stdoutLog) throws InterruptedException {
         long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
         System.out.print("[ServerProcessManager] Waiting for RCON at " + host + ":" + port);
 
         // 阶段 1：等待 TCP 端口打开（无需认证）— 更快，无资源泄漏
         while (System.currentTimeMillis() < deadline) {
-            try {
-                java.net.Socket s = new java.net.Socket(host, port);
-                s.setSoTimeout(2000);
-                s.close();
+            ensureProcessAlive(process, stdoutLog);
+            if (isPortOpen(host, port)) {
                 // 端口已打开 — RCON 监听器正在运行
                 System.out.println(" (port open)");
                 break;
-            } catch (Exception e) {
-                // 尚未就绪
             }
-            Thread.sleep(1000);
+            waitOrFailOnExit(process, stdoutLog, 1000);
             System.out.print(".");
         }
 
         // 阶段 2：等待成功的 RCON 认证 + list 命令
         while (System.currentTimeMillis() < deadline) {
+            ensureProcessAlive(process, stdoutLog);
             try (RconClient rcon = new RconClient(host, port, password)) {
                 rcon.connect();
                 System.out.println(" READY");
@@ -375,10 +379,48 @@ public class ServerProcessManager implements AutoCloseable {
             } catch (Exception e) {
                 // RCON 尚未就绪
             }
-            Thread.sleep(500);
+            waitOrFailOnExit(process, stdoutLog, 500);
         }
+
+        ensureProcessAlive(process, stdoutLog);
+        System.out.println();
         throw new RuntimeException("Server not ready after " + timeoutSeconds + "s on "
                 + host + ":" + port + ". Start the server manually: gradlew runServer");
+    }
+
+    private static void waitOrFailOnExit(Process process, Path stdoutLog, long millis)
+            throws InterruptedException {
+        if (process == null) {
+            Thread.sleep(millis);
+            return;
+        }
+        if (process.waitFor(millis, TimeUnit.MILLISECONDS)) {
+            ensureProcessAlive(process, stdoutLog);
+        }
+    }
+
+    private static void ensureProcessAlive(Process process, Path stdoutLog) {
+        if (process == null || process.isAlive()) {
+            return;
+        }
+        System.out.println();
+        String tail = readLogTail(stdoutLog, 30);
+        throw new RuntimeException("Server JVM exited prematurely during startup (pid="
+                + process.pid() + ", exitCode=" + process.exitValue() + ")"
+                + (tail.isEmpty() ? "" : "\n--- server-stdout.log tail ---\n" + tail));
+    }
+
+    private static String readLogTail(Path logFile, int maxLines) {
+        if (logFile == null || !Files.isRegularFile(logFile)) {
+            return "";
+        }
+        try {
+            List<String> lines = Files.readAllLines(logFile, java.nio.charset.StandardCharsets.UTF_8);
+            int from = Math.max(0, lines.size() - maxLines);
+            return String.join("\n", lines.subList(from, lines.size()));
+        } catch (IOException e) {
+            return "(failed to read " + logFile + ": " + e.getMessage() + ")";
+        }
     }
 
     public static void generateEula(Path dir) throws IOException {

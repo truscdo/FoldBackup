@@ -24,5 +24,8 @@ public class CommandRegistrationHandler {
         FoldBackupCommand.register(event.getDispatcher(), mod);
         ChunkRollbackCommand.register(event.getDispatcher(), mod);
         PreviewCommand.register(event.getDispatcher(), mod);
+        if (Boolean.getBoolean("foldbackup.testMode")) {
+            IntegrationTestProbeCommand.register(event.getDispatcher(), mod);
+        }
     }
 }

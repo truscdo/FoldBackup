@@ -24,7 +24,7 @@ public final class CommandPermissions {
      * 未开启作弊的单人世界中权限等级为 0，此时由主机身份放行；局域网访客不放行。
      */
     public static boolean canManageBackups(CommandSourceStack source) {
-        if (source.hasPermission(PERMISSION_LEVEL)) {
+        if (CommandCompat.hasGamemasterPermission(source)) {
             return true;
         }
         ServerPlayer player = source.getPlayer();
@@ -44,6 +44,6 @@ public final class CommandPermissions {
     private static boolean isSingleplayerHost(MinecraftServer server, ServerPlayer player) {
         return server != null
                 && !server.isDedicatedServer()
-                && server.isSingleplayerOwner(player.getGameProfile());
+                && CommandCompat.isSingleplayerOwner(server, player);
     }
 }

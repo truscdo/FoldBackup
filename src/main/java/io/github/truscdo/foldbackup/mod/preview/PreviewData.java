@@ -12,6 +12,7 @@ import io.github.truscdo.foldbackup.mod.ChunkEntityQuery;
 import io.github.truscdo.foldbackup.mod.ChunkPosUtil;
 import io.github.truscdo.foldbackup.mod.NbtRead;
 import io.github.truscdo.foldbackup.mod.SnapshotNbt;
+import io.github.truscdo.foldbackup.mod.compat.EntityCompat;
 import com.mojang.serialization.Codec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.*;
@@ -216,8 +217,7 @@ public final class PreviewData {
             throw new IOException("实体区块未加载");
         Map<UUID, CompoundTag> entities = new HashMap<>();
         for (var entity : ChunkEntityQuery.nonPlayers(level, chunk.getPos())) {
-            CompoundTag tag = new CompoundTag();
-            entity.saveWithoutId(tag);
+            CompoundTag tag = EntityCompat.saveEntityWithoutId(entity, level);
             tag.putString("id", net.minecraft.world.entity.EntityType.getKey(entity.getType()).toString());
             tag.remove("Passengers");
             if (entity.getVehicle() != null)

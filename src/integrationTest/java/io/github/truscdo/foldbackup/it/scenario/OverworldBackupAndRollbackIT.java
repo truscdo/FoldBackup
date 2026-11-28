@@ -57,15 +57,9 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                 System.out.println("  Placed air at " + NEW_CHEST_POS);
 
                 // 验证测试环境
-                String goldCheck = world.checkBlock(GOLD_POS, "minecraft:gold_block");
-                assertTrue(goldCheck.isEmpty() || goldCheck.toLowerCase().contains("pass"),
-                                "gold_block should be placed before backup. Got: " + goldCheck);
-                String beaconCheck = world.checkBlock(BEACON_POS, "minecraft:beacon");
-                assertTrue(beaconCheck.isEmpty() || beaconCheck.toLowerCase().contains("pass"),
-                                "beacon should be placed before backup. Got: " + beaconCheck);
-                String airCheck = world.checkBlock(NEW_CHEST_POS, "minecraft:air");
-                assertTrue(airCheck.isEmpty() || airCheck.toLowerCase().contains("pass"),
-                                "NEW_CHEST_POS should be air before backup. Got: " + airCheck);
+                assertBlock(GOLD_POS, "minecraft:gold_block", "gold_block should be placed before backup");
+                assertBlock(BEACON_POS, "minecraft:beacon", "beacon should be placed before backup");
+                assertBlock(NEW_CHEST_POS, "minecraft:air", "NEW_CHEST_POS should be air before backup");
 
                 // ── 步骤 2：执行备份 ──
                 System.out.println("--- Step 2: Take backup ---");
@@ -85,14 +79,11 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                 System.out.println("  Added chest at " + NEW_CHEST_POS);
 
                 // 验证修改已生效
-                assertTrue(world.checkBlock(GOLD_POS, "minecraft:diamond_block").isEmpty()
-                                || world.checkBlock(GOLD_POS, "minecraft:diamond_block").toLowerCase().contains("pass"),
+                assertBlock(GOLD_POS, "minecraft:diamond_block",
                                 "diamond_block should be present after modification");
-                assertTrue(world.checkBlock(BEACON_POS, "minecraft:bookshelf").isEmpty()
-                                || world.checkBlock(BEACON_POS, "minecraft:bookshelf").toLowerCase().contains("pass"),
+                assertBlock(BEACON_POS, "minecraft:bookshelf",
                                 "bookshelf should be present after modification");
-                assertTrue(world.checkBlock(NEW_CHEST_POS, "minecraft:chest").isEmpty()
-                                || world.checkBlock(NEW_CHEST_POS, "minecraft:chest").toLowerCase().contains("pass"),
+                assertBlock(NEW_CHEST_POS, "minecraft:chest",
                                 "chest should be present after modification");
 
                 // ── 步骤 4：执行 chunk [0, 0] 内存回档 ──
@@ -106,21 +97,15 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
 
                 // ── 步骤 5：验证 chunk [0, 0] 已恢复 ──
                 System.out.println("--- Step 5: Verify chunk [0, 0] rollback ---");
-                assertTrue(world.checkBlock(GOLD_POS, "minecraft:gold_block").isEmpty()
-                                || world.checkBlock(GOLD_POS, "minecraft:gold_block").toLowerCase().contains("pass"),
-                                "gold_block should be restored at " + GOLD_POS);
-                String chestCheck = world.checkBlock(NEW_CHEST_POS, "minecraft:air");
-                assertTrue(chestCheck.isEmpty() || chestCheck.toLowerCase().contains("pass"),
-                                "Position " + NEW_CHEST_POS + " was air at backup, should be air after rollback, got: "
-                                                + chestCheck);
+                assertBlock(GOLD_POS, "minecraft:gold_block", "gold_block should be restored");
+                assertBlock(NEW_CHEST_POS, "minecraft:air",
+                                "Position was air at backup, should be air after rollback");
                 System.out.println("  ✓ Chunk [0,0] correctly rolled back");
 
                 // ── 步骤 6：验证 chunk [1, 0] 未被影响 ──
                 System.out.println("--- Step 6: Verify chunk [1, 0] unchanged ---");
-                assertTrue(world.checkBlock(BEACON_POS, "minecraft:bookshelf").isEmpty()
-                                || world.checkBlock(BEACON_POS, "minecraft:bookshelf").toLowerCase().contains("pass"),
-                                "bookshelf in chunk [1,0] should NOT be rolled back, got: "
-                                                + world.checkBlock(BEACON_POS, "minecraft:bookshelf"));
+                assertBlock(BEACON_POS, "minecraft:bookshelf",
+                                "bookshelf in chunk [1,0] should NOT be rolled back");
                 System.out.println("  ✓ Chunk [1,0] correctly left unchanged");
 
                 System.out.println("=== TEST PASSED ===");
@@ -140,14 +125,12 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                 // ── 步骤 2：放置箱子 ──
                 System.out.println("--- Step 2: Place chest at " + CHEST_POS + " ---");
                 world.setBlock(CHEST_POS, "minecraft:chest");
-                assertTrue(world.checkBlock(CHEST_POS, "minecraft:chest").isEmpty()
-                                || world.checkBlock(CHEST_POS, "minecraft:chest").toLowerCase().contains("pass"),
-                                "chest should be placed");
+                assertBlock(CHEST_POS, "minecraft:chest", "chest should be placed");
 
                 // ── 步骤 3：写入初始 NBT（钻石 × 1 + 自定义名称） ──
                 System.out.println("--- Step 3: Write initial chest NBT ---");
-                String initialNbt = "{Items:[{Slot:0,id:\"minecraft:diamond\",Count:1b}],"
-                                + "CustomName:'{\"text\":\"备份前箱子\"}'}";
+                String initialNbt = "{Items:[{Slot:0,id:\"minecraft:diamond\",count:1}],"
+                                + customNameNbt("备份前箱子") + "}";
                 world.mergeBlockData(CHEST_POS, initialNbt);
 
                 // ── 步骤 4：验证初始 NBT ──
@@ -168,8 +151,8 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
 
                 // ── 步骤 6：修改 NBT（绿宝石 × 5 + 不同名称） ──
                 System.out.println("--- Step 6: Modify chest NBT ---");
-                String modifiedNbt = "{Items:[{Slot:0,id:\"minecraft:emerald\",Count:5b}],"
-                                + "CustomName:'{\"text\":\"修改后箱子\"}'}";
+                String modifiedNbt = "{Items:[{Slot:0,id:\"minecraft:emerald\",count:5}],"
+                                + customNameNbt("修改后箱子") + "}";
                 world.mergeBlockData(CHEST_POS, modifiedNbt);
 
                 // ── 步骤 7：验证修改已生效 ──
@@ -191,9 +174,7 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
 
                 // ── 步骤 9：验证箱子方块类型保留 ──
                 System.out.println("--- Step 9: Verify chest block type ---");
-                assertTrue(world.checkBlock(CHEST_POS, "minecraft:chest").isEmpty()
-                                || world.checkBlock(CHEST_POS, "minecraft:chest").toLowerCase().contains("pass"),
-                                "Chest should remain as chest after rollback");
+                assertBlock(CHEST_POS, "minecraft:chest", "Chest should remain as chest after rollback");
                 System.out.println("  ✓ Chest block type preserved");
 
                 // ── 步骤 10：验证箱子物品已还原（钻石恢复，绿宝石清除） ──
@@ -248,9 +229,7 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                 // ── 步骤 3：在高 Y 位置放置方块，创建新 section ──
                 System.out.println("--- Step 3: Place block at high Y " + HIGH_POS + " ---");
                 world.setBlock(HIGH_POS, "minecraft:diamond_block");
-                assertTrue(world.checkBlock(HIGH_POS, "minecraft:diamond_block").isEmpty()
-                                || world.checkBlock(HIGH_POS, "minecraft:diamond_block").toLowerCase().contains("pass"),
-                                "diamond_block should be placed at high Y");
+                assertBlock(HIGH_POS, "minecraft:diamond_block", "diamond_block should be placed at high Y");
 
                 // ── 步骤 4：回档 chunk [1, 0] ──
                 System.out.println("--- Step 4: Rollback chunk [1, 0] ---");
@@ -262,10 +241,8 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
 
                 // ── 步骤 5：验证高 Y 方块已被清除（恢复为空气） ──
                 System.out.println("--- Step 5: Verify high-Y block cleared ---");
-                String airCheck = world.checkBlock(HIGH_POS, "minecraft:air");
-                assertTrue(airCheck.isEmpty() || airCheck.toLowerCase().contains("pass"),
-                                "High-Y position should be air after rollback (section was all-air at backup). Got: "
-                                                + airCheck);
+                assertBlock(HIGH_POS, "minecraft:air",
+                                "High-Y position should be air after rollback (section was all-air at backup)");
                 System.out.println("  ✓ Block at high Y correctly cleared by rollback");
 
                 // 回档后继续编辑：覆盖 Y=64 边界两侧及高空的空 section。
@@ -274,9 +251,8 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                         BlockPos pos = BlockPos.fromChunk(1, 0, 8, y, 8);
                         world.setBlock(pos, "minecraft:air");
                         world.setBlock(pos, "minecraft:emerald_block");
-                        String placed = world.checkBlock(pos, "minecraft:emerald_block");
-                        assertTrue(placed.toLowerCase(java.util.Locale.ROOT).contains("passed"),
-                                        "Block must be writable after rollback at Y=" + y + ". Got: " + placed);
+                        assertBlock(pos, "minecraft:emerald_block",
+                                        "Block must be writable after rollback at Y=" + y);
                 }
 
                 System.out.println("=== TEST PASSED ===");
@@ -291,9 +267,7 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                 rcon.sendCommand("/forceload add 48 0");
                 Thread.sleep(500);
                 world.setBlock(INFO_POS, "minecraft:gold_block");
-                String goldCheck = world.checkBlock(INFO_POS, "minecraft:gold_block");
-                assertTrue(goldCheck.isEmpty() || goldCheck.toLowerCase().contains("pass"),
-                                "gold_block should be placed. Got: " + goldCheck);
+                assertBlock(INFO_POS, "minecraft:gold_block", "gold_block should be placed");
 
                 rcon.sendCommand("/save-all");
                 Thread.sleep(1000);
@@ -318,9 +292,7 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                                 "RCON omitting coordinates must be rejected: " + missingCoords);
 
                 world.setBlock(INFO_POS, "minecraft:diamond_block");
-                String diamondCheck = world.checkBlock(INFO_POS, "minecraft:diamond_block");
-                assertTrue(diamondCheck.isEmpty() || diamondCheck.toLowerCase().contains("pass"),
-                                "diamond_block should be placed. Got: " + diamondCheck);
+                assertBlock(INFO_POS, "minecraft:diamond_block", "diamond_block should be placed");
 
                 String explicitRollback = rcon.sendCommand(
                                 "/foldbackup rollback chunk from " + snapshotId + " at 3 0");
@@ -328,9 +300,8 @@ public class OverworldBackupAndRollbackIT extends IntegrationTestBase {
                                 "explicit rollback should restore from snapshot " + snapshotId + ": "
                                                 + explicitRollback);
 
-                String restoredCheck = world.checkBlock(INFO_POS, "minecraft:gold_block");
-                assertTrue(restoredCheck.isEmpty() || restoredCheck.toLowerCase().contains("pass"),
-                                "gold_block should be restored by explicit rollback. Got: " + restoredCheck);
+                assertBlock(INFO_POS, "minecraft:gold_block",
+                                "gold_block should be restored by explicit rollback");
 
                 String unloadedRollback = rcon.sendCommand(
                                 "/foldbackup rollback chunk from " + snapshotId + " at 999 999");

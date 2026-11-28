@@ -44,27 +44,43 @@ class BootstrapTuiChainIT {
 
         /** Runs the fat jar with empty stdin (EOF immediately). */
         private RunResult runFatJar(Path jar, String... args) throws IOException, InterruptedException {
+                boolean isWindows = System.getProperty("os.name", "")
+                                .toLowerCase(java.util.Locale.ROOT).contains("win");
+                String javaExe = Path.of(System.getProperty("java.home"), "bin",
+                                isWindows ? "java.exe" : "java").toString();
                 java.util.List<String> cmd = new java.util.ArrayList<>();
-                cmd.add("java");
+                cmd.add(javaExe);
                 cmd.add("-jar");
                 cmd.add(jar.toString());
                 cmd.addAll(java.util.Arrays.asList(args));
                 var pb = new ProcessBuilder(cmd);
                 pb.directory(tmp.toFile());
                 // 关键：stdin 重定向到空文件（EOF）——子进程继承的 stdin 永不关闭会让
-                // TUI 卡在 readLine，从而挂死本测试。输出先等进程退出再读（管道不阻塞）。
+                // TUI 卡在 readLine，从而挂死本测试；stdout/stderr 重定向到文件以避免匿名管道缓冲区满导致死锁。
                 Path emptyStdin = tmp.resolve("empty-stdin.txt");
                 if (!Files.exists(emptyStdin)) {
                         Files.createFile(emptyStdin);
                 }
+                Path stdoutFile = Files.createTempFile(tmp, "fatjar-stdout-", ".log");
+                Path stderrFile = Files.createTempFile(tmp, "fatjar-stderr-", ".log");
                 pb.redirectInput(emptyStdin.toFile());
-                pb.redirectErrorStream(false);
-                Process p = pb.start();
-                boolean finished = p.waitFor(2, TimeUnit.MINUTES);
-                String stdout = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                String stderr = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-                assertTrue(finished, "process timed out");
-                return new RunResult(p.exitValue(), stdout, stderr);
+                pb.redirectOutput(stdoutFile.toFile());
+                pb.redirectError(stderrFile.toFile());
+                try {
+                        Process p = pb.start();
+                        boolean finished = p.waitFor(2, TimeUnit.MINUTES);
+                        if (!finished) {
+                                p.destroyForcibly();
+                                p.waitFor(5, TimeUnit.SECONDS);
+                        }
+                        String stdout = new String(Files.readAllBytes(stdoutFile), StandardCharsets.UTF_8);
+                        String stderr = new String(Files.readAllBytes(stderrFile), StandardCharsets.UTF_8);
+                        assertTrue(finished, "process timed out\nstdout: " + stdout + "\nstderr: " + stderr);
+                        return new RunResult(p.exitValue(), stdout, stderr);
+                } finally {
+                        Files.deleteIfExists(stdoutFile);
+                        Files.deleteIfExists(stderrFile);
+                }
         }
 
         @Test

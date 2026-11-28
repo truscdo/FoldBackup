@@ -6,13 +6,11 @@ import io.github.truscdo.foldbackup.mod.ChunkEntityQuery;
 import io.github.truscdo.foldbackup.mod.ChunkPosUtil;
 import io.github.truscdo.foldbackup.mod.NbtRead;
 import io.github.truscdo.foldbackup.mod.SnapshotNbt;
-import net.minecraft.core.GlobalPos;
+import io.github.truscdo.foldbackup.mod.compat.EntityCompat;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.ai.memory.MemoryModuleType;
-import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 
@@ -71,8 +69,8 @@ public final class EntityRollbackBridge {
             entity.getSelfAndPassengers().forEach(e -> ids.add(e.getUUID()));
             if (!Collections.disjoint(ids, protectedIds)) continue;
             try {
-                CompoundTag nbt = new CompoundTag();
-                if (!entity.save(nbt)) throw new IOException("Cannot capture current entity");
+                CompoundTag nbt = EntityCompat.saveEntity(entity, level);
+                if (nbt == null) throw new IOException("Cannot capture current entity");
                 Set<UUID> savedIds = new HashSet<>();
                 Entity saved = load(nbt, level, chunk, savedIds);
                 if (!savedIds.equals(ids)) throw new IOException("Current passenger tree could not be fully serialized");
@@ -135,7 +133,7 @@ public final class EntityRollbackBridge {
         if (id.equals("minecraft:player")) throw new IOException("Player in passenger tree: " + detail);
         Entity entity;
         try {
-            entity = EntityType.create(tag, level).orElseThrow(() -> new IOException("Unknown or invalid entity: " + detail));
+            entity = EntityCompat.loadEntity(tag, level).orElseThrow(() -> new IOException("Unknown or invalid entity: " + detail));
         } catch (RuntimeException e) { throw new IOException("Cannot load entity " + detail, e); }
         UUID expectedUuid = NbtRead.getUuidOrNull(tag, "UUID");
         if (entity instanceof Player || expectedUuid == null || !entity.getUUID().equals(expectedUuid)
@@ -143,7 +141,7 @@ public final class EntityRollbackBridge {
         if (!entity.chunkPosition().equals(chunk)) throw new IOException("Entity/passenger crosses target chunk boundary: " + detail);
         for (CompoundTag child : NbtRead.getCompoundList(tag, "Passengers")) {
             Entity passenger = load(child, level, chunk, ids);
-            if (!passenger.startRiding(entity, true)) throw new IOException("Cannot restore passenger relationship: " + detail);
+            if (!EntityCompat.startRidingForced(passenger, entity)) throw new IOException("Cannot restore passenger relationship: " + detail);
         }
         return entity;
     }
@@ -173,7 +171,7 @@ public final class EntityRollbackBridge {
             List<Entity> created = flatten(replacement);
             try {
                 for (Entity entity : current) {
-                    releasePoiClaims(entity);
+                    EntityCompat.releaseVillagerPoiClaims(entity);
                     entity.discard();
                 }
                 add(created);
@@ -184,7 +182,7 @@ public final class EntityRollbackBridge {
                     // 移除回调可能中途失败；恢复前先清除仍存活的原有实体。
                     for (Entity entity : current) {
                         if (entity.isRemoved()) continue;
-                        releasePoiClaims(entity);
+                        EntityCompat.releaseVillagerPoiClaims(entity);
                         entity.discard();
                     }
                     add(flatten(fallback));
@@ -195,17 +193,6 @@ public final class EntityRollbackBridge {
                 }
                 LOG.error("Entity replacement failed in {}; previous entities restored", chunk, failure);
                 throw new IOException("Entity replacement failed; previous entities restored: " + failure.getMessage(), failure);
-            }
-        }
-
-        /**
-         * 原版只在 Villager#die 里释放 POI 票据。discard() 不经过 die，而 LivingEntity#remove 会清空 brain，
-         * 之后 releasePoi 已读不到记忆，所以必须在删除前手工释放，否则区块外的票据会永久占用。
-         */
-        private static void releasePoiClaims(Entity entity) {
-            if (!(entity instanceof Villager villager)) return;
-            for (MemoryModuleType<GlobalPos> memory : Villager.POI_MEMORIES.keySet()) {
-                villager.releasePoi(memory);
             }
         }
 

@@ -61,4 +61,57 @@ public final class TestConfig {
         }
         return getServerDir().resolve("mods").resolve("foldbackup-0.1.0.jar");
     }
+
+    public static String getMinecraftVersion() {
+        return System.getProperty("foldbackup.mcVersion", "1.21.1");
+    }
+
+    public static boolean isMinecraftAtLeast(int targetMajor, int targetMinor, int targetPatch) {
+        String version = getMinecraftVersion();
+        int dash = version.indexOf('-');
+        if (dash >= 0) {
+            version = version.substring(0, dash);
+        }
+        String[] parts = version.split("\\.");
+        int major = parts.length > 0 ? parseVersionPart(parts[0]) : 0;
+        int minor = parts.length > 1 ? parseVersionPart(parts[1]) : 0;
+        int patch = parts.length > 2 ? parseVersionPart(parts[2]) : 0;
+        if (major != targetMajor) {
+            return major > targetMajor;
+        }
+        if (minor != targetMinor) {
+            return minor > targetMinor;
+        }
+        return patch >= targetPatch;
+    }
+
+    private static int parseVersionPart(String part) {
+        try {
+            return Integer.parseInt(part);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    public static boolean isUnifiedDimensionsLayout() {
+        return isMinecraftAtLeast(26, 1, 0);
+    }
+
+    public static boolean usesSnakeCaseGameRules() {
+        return isMinecraftAtLeast(1, 21, 11);
+    }
+
+    public static boolean usesSnbtTextComponents() {
+        return isMinecraftAtLeast(1, 21, 5);
+    }
+
+    public static Path getOverworldDir(Path worldDir) {
+        return isUnifiedDimensionsLayout()
+                ? worldDir.resolve("dimensions").resolve("minecraft").resolve("overworld")
+                : worldDir;
+    }
+
+    public static String getOverworldSubPath() {
+        return isUnifiedDimensionsLayout() ? "dimensions/minecraft/overworld/" : "";
+    }
 }

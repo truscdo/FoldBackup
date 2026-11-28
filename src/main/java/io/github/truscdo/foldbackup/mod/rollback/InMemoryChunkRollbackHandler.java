@@ -10,6 +10,7 @@ import io.github.truscdo.foldbackup.mod.ChunkPosUtil;
 import io.github.truscdo.foldbackup.mod.DimensionPath;
 import io.github.truscdo.foldbackup.mod.NbtRead;
 import io.github.truscdo.foldbackup.mod.SnapshotNbt;
+import io.github.truscdo.foldbackup.mod.compat.ChunkCompat;
 
 import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
@@ -28,7 +29,6 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.chunk.storage.ChunkSerializer;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 
 import java.io.IOException;
@@ -38,12 +38,12 @@ import java.util.Objects;
  * 处理内存中区块回档（方案二），适用于当前已加载、无法通过文件替换方式
  * 修改的区块（因为 RegionFile 持有文件句柄）。
  * <p>
- * <b>FAWE 风格方案：</b>读取快照 NBT，通过 {@link ChunkSerializer#read} 反序列化，
+ * <b>FAWE 风格方案：</b>读取快照 NBT，通过 {@link ChunkCompat#readChunk} 反序列化，
  * 使用当前世界的 BlockState 注册表重建 {@link LevelChunkSection} 对象，
  * 然后通过 AT 原子性地交换到活动 {@link LevelChunk#sections} 数组中。
  * <p>
  * 本类位于 {@code mod/} 层，因为它直接依赖 Minecraft API（{@link LevelChunk}、
- * {@link ChunkSerializer} 等），且必须在服务器主线程上运行。
+ * {@link ChunkCompat} 等），且必须在服务器主线程上运行。
  */
 public class InMemoryChunkRollbackHandler {
 
@@ -124,7 +124,7 @@ public class InMemoryChunkRollbackHandler {
             return failure("foldbackup.rollback.failure.snapshot_read", e);
         }
 
-        // 在 ChunkSerializer.read 可能触及 POI 之前，完成全部实体校验。
+        // 在 ChunkCompat.readChunk 可能触及 POI 之前，完成全部实体校验。
         EntityRollbackBridge.Prepared entities = null;
         if (scope.includesEntities()) {
             try {
@@ -230,7 +230,7 @@ public class InMemoryChunkRollbackHandler {
         try {
             RegionStorageInfo storageInfo = new RegionStorageInfo(
                     level.getServer().getWorldData().getLevelName(), level.dimension(), "chunk");
-            sourceChunk = ChunkSerializer.read(level, level.getPoiManager(), storageInfo,
+            sourceChunk = ChunkCompat.readChunk(level, level.getPoiManager(), storageInfo,
                     chunkPos, chunkNbt);
         } catch (Exception e) {
             return failure("foldbackup.rollback.failure.chunk_deserialize", e);
@@ -393,7 +393,7 @@ public class InMemoryChunkRollbackHandler {
 
         // 阶段 B：直接从快照 NBT 加载方块实体
         // 实现说明：
-        // ChunkSerializer.read() 返回 ImposterProtoChunk，其
+        // ChunkCompat.readChunk() 在 1.21.1 上返回 ImposterProtoChunk，其
         // getBlockEntitiesPos()/getBlockEntity() 无法正确委派到包装的
         // ProtoChunk 的 BE 存储。从原始区块 NBT 的 "block_entities"
         // 列表读取是可靠的方法。

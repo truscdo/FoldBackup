@@ -1,17 +1,140 @@
+import org.gradle.process.CommandLineArgumentProvider
+
 plugins {
     id 'java-library'
-    id 'net.neoforged.moddev' version '2.0.141'
+    id 'net.neoforged.moddev' version '2.0.147'
 }
 
+def mcVersion = project.minecraft_version as String
+
+def matrixEntries = [:]
+file('version-matrix.txt').eachLine('UTF-8') { rawLine ->
+    def line = rawLine.trim()
+    if (line.isEmpty() || line.startsWith('#')) {
+        return
+    }
+    def cols = line.split('\\|', -1)
+    if (cols.length != 5) {
+        throw new GradleException("Invalid version-matrix.txt row (expected 5 columns): ${rawLine}")
+    }
+    def mc = cols[0].trim()
+    def javaVer = cols[3].trim().toInteger()
+    def overlaysCol = cols[4].trim()
+    def overlays = (overlaysCol.isEmpty() || overlaysCol == '-')
+            ? []
+            : overlaysCol.split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+    matrixEntries[mc] = [javaVersion: javaVer, overlays: overlays]
+}
+if (!matrixEntries.containsKey(mcVersion)) {
+    throw new GradleException(
+            "Unsupported minecraft_version=${mcVersion}; expected one of ${matrixEntries.keySet()} in version-matrix.txt")
+}
+def targetJavaVersion = matrixEntries[mcVersion].javaVersion as int
+def activeOverlays = matrixEntries[mcVersion].overlays as List<String>
+def usesRuntimeOnlyForDevDeps = (mcVersion != '1.21.1')
+
 base {
-    archivesName = 'foldbackup'
+    archivesName = "${mod_id}-${mcVersion}"
 }
 
 version = mod_version
 
 group = mod_group_id
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.toolchain.languageVersion = JavaLanguageVersion.of(targetJavaVersion)
+
+def corePackagePatterns = [
+        'io/github/truscdo/foldbackup/core/**',
+        'io/github/truscdo/foldbackup/cli/**',
+        'io/github/truscdo/foldbackup/tui/**',
+]
+def coreTestOnlyPatterns = corePackagePatterns + [
+        'io/github/truscdo/foldbackup/test/**',
+]
+def coreTestClassPatterns = [
+        'io/github/truscdo/foldbackup/core/**/*Test.java',
+        'io/github/truscdo/foldbackup/cli/**/*Test.java',
+        'io/github/truscdo/foldbackup/tui/**/*Test.java',
+        'io/github/truscdo/foldbackup/test/**/*Test.java',
+]
+
+sourceSets {
+    coreMain {
+        java {
+            srcDir 'src/main/java'
+            include corePackagePatterns
+        }
+    }
+    coreTest {
+        java {
+            srcDir 'src/test/java'
+            include coreTestOnlyPatterns
+        }
+        resources {
+            srcDir 'src/test/resources'
+        }
+    }
+}
+
+sourceSets.test.java {
+    exclude coreTestClassPatterns
+}
+
+def layerRoots = [file('src/main/java')] + activeOverlays.collect { file("src/${it}/java") }
+def winningRootByRelPath = [:]
+layerRoots.each { File root ->
+    if (root.exists()) {
+        fileTree(dir: root, include: '**/*.java').visit { details ->
+            if (!details.isDirectory()) {
+                winningRootByRelPath[details.relativePath.pathString] = root.canonicalFile
+            }
+        }
+    }
+}
+
+sourceSets.main.java {
+    exclude corePackagePatterns
+    activeOverlays.each { overlay ->
+        srcDir "src/${overlay}/java"
+    }
+    exclude { element ->
+        if (element.isDirectory() || !element.name.endsWith('.java')) {
+            return false
+        }
+        def winner = winningRootByRelPath[element.relativePath.pathString]
+        if (winner == null) {
+            return false
+        }
+        def canonicalPath = element.file.canonicalFile.path
+        return !canonicalPath.startsWith(winner.path + File.separator)
+    }
+}
+
+configurations {
+    // Dependencies used by core code, shared with standalone test processes.
+    coreLibraries {
+        canBeResolved = false
+        canBeConsumed = false
+    }
+    coreMainImplementation.extendsFrom coreLibraries
+    implementation.extendsFrom coreLibraries
+    coreTestImplementation.extendsFrom coreLibraries
+    coreTestRuntimeOnly.extendsFrom coreLibraries
+    coreProcessRuntime {
+        canBeConsumed = false
+        extendsFrom coreLibraries
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+        }
+    }
+}
+
+sourceSets.main.compileClasspath += sourceSets.coreMain.output
+sourceSets.main.runtimeClasspath += sourceSets.coreMain.output
+sourceSets.test.compileClasspath += sourceSets.coreMain.output
+sourceSets.test.runtimeClasspath += sourceSets.coreMain.output
+sourceSets.coreTest.compileClasspath += sourceSets.coreMain.output
+sourceSets.coreTest.runtimeClasspath += sourceSets.coreMain.output
 
 neoForge {
     version = neo_version
@@ -19,7 +142,7 @@ neoForge {
     runs {
         server {
             server()
-            gameDirectory = layout.buildDirectory.dir("integrationTest/run")
+            gameDirectory = layout.buildDirectory.dir("integrationTest/run-${mcVersion}")
             // 无头运行：禁用原版 ServerGUI 控制台窗口 + JVM 级兜底，
             // 确保本地开发机与 CI 行为一致（不弹 Swing 窗口）。
             programArgument "nogui"
@@ -32,20 +155,24 @@ neoForge {
 
     mods {
         foldbackup {
+            sourceSet(sourceSets.coreMain)
             sourceSet(sourceSets.main)
         }
     }
 
-    unitTest {
-        enable()
-        testedMod = mods.foldbackup
+    if (mcVersion == '1.21.1') {
+        unitTest {
+            enable()
+            testedMod = mods.foldbackup
+        }
     }
 }
 
 tasks.withType(ProcessResources).configureEach {
+    def resolvedNeoVersionRange = project.findProperty('neo_version_range') ?: "[${neo_version},)"
     var replaceProperties = [
             minecraft_version   : minecraft_version, minecraft_version_range: minecraft_version_range,
-            neo_version         : neo_version, neo_version_range: neo_version_range,
+            neo_version         : neo_version, neo_version_range: resolvedNeoVersionRange,
             loader_version_range: loader_version_range,
             mod_id              : mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
             mod_authors         : mod_authors, mod_description: mod_description,
@@ -61,48 +188,45 @@ repositories {
     mavenCentral()
 }
 
-configurations {
-    // Dependencies used by core code, shared with standalone test processes.
-    coreLibraries {
-        canBeResolved = false
-        canBeConsumed = false
-    }
-    implementation.extendsFrom coreLibraries
-    coreProcessRuntime {
-        canBeConsumed = false
-        extendsFrom coreLibraries
-        attributes {
-            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
-        }
-    }
-}
-
 dependencies {
-    coreLibraries 'com.dynatrace.hash4j:hash4j:0.28.0'
-    additionalRuntimeClasspath 'com.dynatrace.hash4j:hash4j:0.28.0'
-    jarJar 'com.dynatrace.hash4j:hash4j:0.28.0'
-    // Zstd compression for .lrh format
-    coreLibraries 'com.github.luben:zstd-jni:1.5.6-9'
-    additionalRuntimeClasspath 'com.github.luben:zstd-jni:1.5.6-9'
     // NeoForge jar-in-jar: nested, NOT merged into the jar root — avoids
     // JPMS package conflicts with other mods that also bundle zstd-jni
     // (e.g. NotEnoughBandwidth). NeoForge's JarJarSelector negotiates a
     // single version across all mods.
-    jarJar 'com.github.luben:zstd-jni:1.5.6-9'
+    // Note: additionalRuntimeClasspath was removed in ModDevGradle for 1.21.11+;
+    // use standard runtimeOnly on 1.21.11+ and keep additionalRuntimeClasspath on 1.21.1.
+    [
+            'com.dynatrace.hash4j:hash4j:0.28.0',
+            'com.github.luben:zstd-jni:1.5.6-9',
+            'net.openhft:zero-allocation-hashing:2026.0',
+    ].each { dep ->
+        coreLibraries dep
+        jarJar dep
+        if (usesRuntimeOnlyForDevDeps) {
+            runtimeOnly dep
+        } else {
+            additionalRuntimeClasspath dep
+        }
+    }
 
-    // XXH3 hashing for fast change detection and content deduplication
-    coreLibraries 'net.openhft:zero-allocation-hashing:2026.0'
-    additionalRuntimeClasspath 'net.openhft:zero-allocation-hashing:2026.0'
-    jarJar 'net.openhft:zero-allocation-hashing:2026.0'
+    // Pure-JVM coreMain compiles Slf4jLogBackend (loaded only in MOD mode) and @Nullable annotations
+    coreMainCompileOnly 'org.slf4j:slf4j-api:2.0.9'
+    coreMainCompileOnly 'com.google.code.findbugs:jsr305:3.0.2'
 
     // Test
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    coreTestImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    coreTestRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 tasks.withType(JavaCompile).configureEach {
-    it.options.encoding = 'UTF-8'
-    it.options.release = 21
+    options.encoding = 'UTF-8'
+    if (name in ['compileCoreMainJava', 'compileCoreTestJava', 'compileIntegrationTestJava']) {
+        options.release = 21
+    } else {
+        options.release = targetJavaVersion
+    }
 }
 
 // Remove the generated META-INF from exploded runs to avoid duplicate
@@ -125,20 +249,54 @@ processResources {
 //    (java -jar foldbackup.jar extract --output <lib-dir>) and the
 //    CLI is then run with an explicit classpath
 //    (java -cp "<jar>;<lib-dir>/*" io.github.truscdo.foldbackup.cli.BackupCli).
+//    coreMain classes are always compiled at Java 21 (classfile v65) so
+//    CLI/TUI runs on both Java 21 and Java 25 even in 26.1+ builds.
 // There is deliberately NO separate shaded/classifier fat jar: any second
 // copy of the same bytes invites exactly the deployment mix-up documented
 // in temp/zstd冲突与打包方案说明.md §10.
 jar {
+    from sourceSets.coreMain.output
     manifest {
         attributes 'Main-Class': 'io.github.truscdo.foldbackup.cli.Bootstrap'
     }
 }
 
-tasks.named('test') {
+def coreTest = tasks.register('coreTest', Test) {
+    description = 'Run pure-JVM unit tests (core, cli, tui, test) without Minecraft/NeoForge'
+    group = 'verification'
+    testClassesDirs = sourceSets.coreTest.output.classesDirs
+    classpath = sourceSets.coreTest.runtimeClasspath
+    useJUnitPlatform()
+    systemProperty 'foldbackup.testClasspath', files(
+            sourceSets.coreMain.output,
+            sourceSets.coreTest.output,
+            configurations.coreProcessRuntime
+    ).asPath
+    reports.html.outputLocation.set(layout.buildDirectory.dir('reports/coreTest'))
+    reports.junitXml.outputLocation.set(layout.buildDirectory.dir('test-results/coreTest'))
+}
+
+tasks.named('check') {
+    dependsOn coreTest
+}
+
+tasks.named('test', Test) {
     useJUnitPlatform()
     // NeoForge's module loader uses virtual CodeSource paths; child JVMs need disk paths.
-    systemProperty 'foldbackup.testClasspath', files(sourceSets.main.output, sourceSets.test.output,
-            configurations.coreProcessRuntime).asPath
+    systemProperty 'foldbackup.testClasspath', files(
+            sourceSets.coreMain.output,
+            sourceSets.main.output,
+            sourceSets.test.output,
+            configurations.coreProcessRuntime
+    ).asPath
+}
+
+if (mcVersion != '1.21.1') {
+    ['compileTestJava', 'processTestResources', 'testClasses', 'test'].each { taskName ->
+        tasks.named(taskName).configure {
+            enabled = false
+        }
+    }
 }
 
 // ── Integration Test source set ──
@@ -146,10 +304,10 @@ tasks.named('test') {
 // need Minecraft classes on the test classpath.
 sourceSets {
     integrationTest {
-        compileClasspath += sourceSets.main.output
+        compileClasspath += sourceSets.coreMain.output + sourceSets.main.output
         // 集成测试的 @TempDir 也走 src/test 里的重试工厂与 junit-platform.properties；
         // 否则 JUnit 默认的单次删除会在 Windows 文件被占用时直接让测试失败。
-        runtimeClasspath += sourceSets.main.output + sourceSets.test.output
+        runtimeClasspath += sourceSets.coreMain.output + sourceSets.main.output + sourceSets.coreTest.output
     }
 }
 
@@ -165,7 +323,7 @@ dependencies {
     integrationTestRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-task integrationTest(type: Test) {
+tasks.register('integrationTest', Test) {
     description = 'Run integration tests against a NeoForge server'
     group = 'verification'
     testClassesDirs = sourceSets.integrationTest.output.classesDirs
@@ -174,15 +332,27 @@ task integrationTest(type: Test) {
     useJUnitPlatform()
 
     // Prepare once in the outer build; test workers launch the server JVM directly.
-    dependsOn 'prepareServerRun', 'classes', 'createServerLaunchScript'
-    systemProperty 'foldbackup.modFolders', 'foldbackup%%' + sourceSets.main.output.classesDirs.asPath.replace(File.pathSeparator, ';foldbackup%%') + ';foldbackup%%' + sourceSets.main.output.resourcesDir.absolutePath
+    dependsOn 'prepareServerRun', 'classes', 'createServerLaunchScript', tasks.named('jar')
+    def fatJarFile = tasks.named('jar').flatMap { it.archiveFile }
+    def coreMainClasses = sourceSets.coreMain.output.classesDirs
+    def modMainClasses = sourceSets.main.output.classesDirs
+    def modResourcesDir = sourceSets.main.output.resourcesDir
+    inputs.file(fatJarFile)
+    jvmArgumentProviders.add(new CommandLineArgumentProvider() {
+        @Override
+        Iterable<String> asArguments() {
+            def modPaths = (coreMainClasses.files + modMainClasses.files + [modResourcesDir])
+                    .collect { "foldbackup%%${it.absolutePath}" }
+                    .join(';')
+            return [
+                    "-Dfoldbackup.modFolders=${modPaths}",
+                    "-Dfoldbackup.fatJar=${fatJarFile.get().asFile.absolutePath}",
+            ]
+        }
+    })
+    systemProperty 'foldbackup.mcVersion', mcVersion
     systemProperty 'foldbackup.buildDir', layout.buildDirectory.get().asFile.absolutePath
-    systemProperty 'foldbackup.runDir', layout.buildDirectory.dir('integrationTest/run').get().asFile.absolutePath
-    // Fat jar (Main-Class = Bootstrap, bundled META-INF/jarjar/*.jar) —
-    // used by the bootstrap → extract → --lib → --tui whole-chain test.
-    dependsOn tasks.named('jar')
-    systemProperty 'foldbackup.fatJar',
-            tasks.named('jar').flatMap { it.archiveFile }.get().asFile.absolutePath
+    systemProperty 'foldbackup.runDir', layout.buildDirectory.dir("integrationTest/run-${mcVersion}").get().asFile.absolutePath
 
     // Integration tests are single-threaded (RCON port conflict)
     maxParallelForks = 1
@@ -190,8 +360,8 @@ task integrationTest(type: Test) {
     timeout = Duration.ofMinutes(10)
 
     // Collect server logs on failure
-    reports.html.outputLocation.set(layout.buildDirectory.dir("reports/integrationTest"))
-    reports.junitXml.outputLocation.set(layout.buildDirectory.dir("test-results/integrationTest"))
+    reports.html.outputLocation.set(layout.buildDirectory.dir("reports/integrationTest/${mcVersion}"))
+    reports.junitXml.outputLocation.set(layout.buildDirectory.dir("test-results/integrationTest/${mcVersion}"))
 
     shouldRunAfter test
 }

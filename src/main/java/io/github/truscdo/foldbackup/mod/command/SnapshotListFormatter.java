@@ -6,9 +6,7 @@ import io.github.truscdo.foldbackup.core.PageSlice;
 import io.github.truscdo.foldbackup.core.store.SnapshotReclamationEstimator;
 import io.github.truscdo.foldbackup.mod.i18n.FoldBackupTranslations;
 import net.minecraft.ChatFormatting;
-import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 
 import java.util.ArrayList;
@@ -109,8 +107,8 @@ final class SnapshotListFormatter {
                     snapshot.files,
                     snapshot.id);
             line.withStyle(style -> style
-                    .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/foldbackup info " + snapshot.id))
-                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, hoverText)));
+                    .withClickEvent(CommandCompat.runCommandClick("/foldbackup info " + snapshot.id))
+                    .withHoverEvent(CommandCompat.showTextHover(hoverText)));
         }
         return line;
     }
@@ -169,7 +167,7 @@ final class SnapshotListFormatter {
         }
         return button.withStyle(style -> style
                 .withColor(enabledColor)
-                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/foldbackup list " + targetPage))
-                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, hoverText)));
+                .withClickEvent(CommandCompat.runCommandClick("/foldbackup list " + targetPage))
+                .withHoverEvent(CommandCompat.showTextHover(hoverText)));
     }
 }

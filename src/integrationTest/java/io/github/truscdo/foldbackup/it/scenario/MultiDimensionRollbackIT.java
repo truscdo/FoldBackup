@@ -43,10 +43,11 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
 
     // ── Nether D-1: 下界区块坐标 ──
     private static final BlockPos NETHER_POS = BlockPos.fromChunk(0, 0, 8, 64, 8);
+    private static final BlockPos NETHER_ADJ_POS = BlockPos.fromChunk(1, 0, 8, 64, 8);
 
     // ── End D-2: 末地区块坐标 ──
     private static final BlockPos END_POS = BlockPos.fromChunk(0, 0, 8, 80, 8);
-    private static final BlockPos END_POS2 = BlockPos.fromChunk(1, 0, 24, 80, 8);
+    private static final BlockPos END_POS2 = BlockPos.fromChunk(1, 0, 8, 80, 8);
 
     // ── D-3: 隔离性测试 — 使用 chunk [0,0] 但偏移 (12,12) 以避免冲突 ──
     // D-1 使用 Nether (8,8), D-2 使用 End (8,8); D-3 使用偏移 (12,12)
@@ -75,19 +76,20 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
         Thread.sleep(500);
         System.out.println("  Nether chunks [0,0] and [1,0] force-loaded");
 
-        // ── 步骤 2：放置金块 ──
-        System.out.println("--- D-1 Step 2: Place gold_block in Nether ---");
+        // ── 步骤 2：放置金块（[0,0]）和信标（相邻 [1,0]） ──
+        System.out.println("--- D-1 Step 2: Place gold_block and adjacent beacon in Nether ---");
         rcon.sendCommand(NETHER + "setblock " + NETHER_POS.x() + " " + NETHER_POS.y()
                 + " " + NETHER_POS.z() + " minecraft:gold_block");
-        System.out.println("  Placed gold_block at " + NETHER_POS);
+        rcon.sendCommand(NETHER + "setblock " + NETHER_ADJ_POS.x() + " " + NETHER_ADJ_POS.y()
+                + " " + NETHER_ADJ_POS.z() + " minecraft:beacon");
+        System.out.println("  Placed gold_block at " + NETHER_POS + " and beacon at " + NETHER_ADJ_POS);
 
         // 验证
-        String goldCheck = rcon.sendCommand(NETHER + "execute if block "
-                + NETHER_POS.x() + " " + NETHER_POS.y() + " " + NETHER_POS.z()
-                + " minecraft:gold_block");
-        assertTrue(goldCheck.isEmpty() || goldCheck.toLowerCase().contains("pass"),
-                "gold_block should be placed in Nether. Got: " + goldCheck);
-        System.out.println("  ✓ gold_block verified in Nether");
+        assertBlockInDimension("minecraft:the_nether", NETHER_POS, "minecraft:gold_block",
+                "gold_block should be placed in Nether");
+        assertBlockInDimension("minecraft:the_nether", NETHER_ADJ_POS, "minecraft:beacon",
+                "beacon should be placed in adjacent Nether chunk [1,0]");
+        System.out.println("  ✓ gold_block and adjacent beacon verified in Nether");
 
         // ── 步骤 3：备份 ──
         System.out.println("--- D-1 Step 3: Take backup ---");
@@ -96,18 +98,19 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
         String snapshotId = doBackup();
         System.out.println("  Backup completed, snapshot ID: " + snapshotId);
 
-        // ── 步骤 4：修改为钻石块 ──
-        System.out.println("--- D-1 Step 4: Modify block in Nether ---");
+        // ── 步骤 4：修改为钻石块（[0,0]）与书架（相邻 [1,0]） ──
+        System.out.println("--- D-1 Step 4: Modify blocks in Nether ---");
         rcon.sendCommand(NETHER + "setblock " + NETHER_POS.x() + " " + NETHER_POS.y()
                 + " " + NETHER_POS.z() + " minecraft:diamond_block");
-        System.out.println("  Changed to diamond_block at " + NETHER_POS);
+        rcon.sendCommand(NETHER + "setblock " + NETHER_ADJ_POS.x() + " " + NETHER_ADJ_POS.y()
+                + " " + NETHER_ADJ_POS.z() + " minecraft:bookshelf");
+        System.out.println("  Changed to diamond_block at " + NETHER_POS + " and bookshelf at " + NETHER_ADJ_POS);
 
-        String diamondCheck = rcon.sendCommand(NETHER + "execute if block "
-                + NETHER_POS.x() + " " + NETHER_POS.y() + " " + NETHER_POS.z()
-                + " minecraft:diamond_block");
-        assertTrue(diamondCheck.isEmpty() || diamondCheck.toLowerCase().contains("pass"),
-                "diamond_block should be present after modification. Got: " + diamondCheck);
-        System.out.println("  ✓ diamond_block verified");
+        assertBlockInDimension("minecraft:the_nether", NETHER_POS, "minecraft:diamond_block",
+                "diamond_block should be present after modification");
+        assertBlockInDimension("minecraft:the_nether", NETHER_ADJ_POS, "minecraft:bookshelf",
+                "bookshelf should be present in adjacent Nether chunk [1,0] after modification");
+        System.out.println("  ✓ modified blocks verified");
 
         // ── 步骤 5：回档下界 chunk [0, 0] ──
         System.out.println("--- D-1 Step 5: Rollback Nether chunk [0, 0] ---");
@@ -119,20 +122,15 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
 
         // ── 步骤 6：验证金块已还原 ──
         System.out.println("--- D-1 Step 6: Verify gold_block restored ---");
-        String restoredCheck = rcon.sendCommand(NETHER + "execute if block "
-                + NETHER_POS.x() + " " + NETHER_POS.y() + " " + NETHER_POS.z()
-                + " minecraft:gold_block");
-        assertTrue(restoredCheck.isEmpty() || restoredCheck.toLowerCase().contains("pass"),
-                "gold_block should be restored in Nether. Got: " + restoredCheck);
+        assertBlockInDimension("minecraft:the_nether", NETHER_POS, "minecraft:gold_block",
+                "gold_block should be restored in Nether");
         System.out.println("  ✓ gold_block restored in Nether");
 
         // ── 步骤 7：验证相邻下界 chunk [1, 0] 未受影响 ──
-        // 回档仅针对 chunk [0, 0]，chunk [1, 0] 应保持自然地形。
-        // 注意：此处不假设相邻位置的方块类型（下界可能有下界岩、空气等），
-        // 由回档响应和上一步的金块还原验证即可确认回档精确性。
         System.out.println("--- D-1 Step 7: Verify adjacent Nether chunk unaffected ---");
-        System.out.println("  Rollback targeted chunk [0,0] only; adjacent chunk [1,0] implicitly unaffected.");
-        System.out.println("  (Adjacent chunk blocks left as-is — no explicit assertion needed.)");
+        assertBlockInDimension("minecraft:the_nether", NETHER_ADJ_POS, "minecraft:bookshelf",
+                "Adjacent Nether chunk [1,0] should remain bookshelf after rolling back [0,0]");
+        System.out.println("  ✓ Adjacent Nether chunk [1,0] unaffected");
 
         System.out.println("=== D-1 Nether rollback TEST PASSED ===");
     }
@@ -153,18 +151,19 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
         Thread.sleep(500);
         System.out.println("  End chunks [0,0] and [1,0] force-loaded");
 
-        // ── 步骤 2：放置金块 ──
-        System.out.println("--- D-2 Step 2: Place gold_block in End ---");
+        // ── 步骤 2：放置金块（[0,0]）和信标（相邻 [1,0]） ──
+        System.out.println("--- D-2 Step 2: Place gold_block and adjacent beacon in End ---");
         rcon.sendCommand(END + "setblock " + END_POS.x() + " " + END_POS.y()
                 + " " + END_POS.z() + " minecraft:gold_block");
-        System.out.println("  Placed gold_block at " + END_POS);
+        rcon.sendCommand(END + "setblock " + END_POS2.x() + " " + END_POS2.y()
+                + " " + END_POS2.z() + " minecraft:beacon");
+        System.out.println("  Placed gold_block at " + END_POS + " and beacon at " + END_POS2);
 
-        String goldCheck = rcon.sendCommand(END + "execute if block "
-                + END_POS.x() + " " + END_POS.y() + " " + END_POS.z()
-                + " minecraft:gold_block");
-        assertTrue(goldCheck.isEmpty() || goldCheck.toLowerCase().contains("pass"),
-                "gold_block should be placed in End. Got: " + goldCheck);
-        System.out.println("  ✓ gold_block verified in End");
+        assertBlockInDimension("minecraft:the_end", END_POS, "minecraft:gold_block",
+                "gold_block should be placed in End");
+        assertBlockInDimension("minecraft:the_end", END_POS2, "minecraft:beacon",
+                "beacon should be placed in adjacent End chunk [1,0]");
+        System.out.println("  ✓ gold_block and adjacent beacon verified in End");
 
         // ── 步骤 3：备份 ──
         System.out.println("--- D-2 Step 3: Take backup ---");
@@ -173,18 +172,19 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
         String snapshotId = doBackup();
         System.out.println("  Backup completed, snapshot ID: " + snapshotId);
 
-        // ── 步骤 4：修改为钻石块 ──
-        System.out.println("--- D-2 Step 4: Modify block in End ---");
+        // ── 步骤 4：修改为钻石块（[0,0]）与书架（相邻 [1,0]） ──
+        System.out.println("--- D-2 Step 4: Modify blocks in End ---");
         rcon.sendCommand(END + "setblock " + END_POS.x() + " " + END_POS.y()
                 + " " + END_POS.z() + " minecraft:diamond_block");
-        System.out.println("  Changed to diamond_block at " + END_POS);
+        rcon.sendCommand(END + "setblock " + END_POS2.x() + " " + END_POS2.y()
+                + " " + END_POS2.z() + " minecraft:bookshelf");
+        System.out.println("  Changed to diamond_block at " + END_POS + " and bookshelf at " + END_POS2);
 
-        String diamondCheck = rcon.sendCommand(END + "execute if block "
-                + END_POS.x() + " " + END_POS.y() + " " + END_POS.z()
-                + " minecraft:diamond_block");
-        assertTrue(diamondCheck.isEmpty() || diamondCheck.toLowerCase().contains("pass"),
-                "diamond_block should be present after modification. Got: " + diamondCheck);
-        System.out.println("  ✓ diamond_block verified");
+        assertBlockInDimension("minecraft:the_end", END_POS, "minecraft:diamond_block",
+                "diamond_block should be present after modification");
+        assertBlockInDimension("minecraft:the_end", END_POS2, "minecraft:bookshelf",
+                "bookshelf should be present in adjacent End chunk [1,0] after modification");
+        System.out.println("  ✓ modified blocks verified");
 
         // ── 步骤 5：回档末地 chunk [0, 0] ──
         System.out.println("--- D-2 Step 5: Rollback End chunk [0, 0] ---");
@@ -196,20 +196,14 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
 
         // ── 步骤 6：验证金块已还原 ──
         System.out.println("--- D-2 Step 6: Verify gold_block restored ---");
-        String restoredCheck = rcon.sendCommand(END + "execute if block "
-                + END_POS.x() + " " + END_POS.y() + " " + END_POS.z()
-                + " minecraft:gold_block");
-        assertTrue(restoredCheck.isEmpty() || restoredCheck.toLowerCase().contains("pass"),
-                "gold_block should be restored in End. Got: " + restoredCheck);
+        assertBlockInDimension("minecraft:the_end", END_POS, "minecraft:gold_block",
+                "gold_block should be restored in End");
         System.out.println("  ✓ gold_block restored in End");
 
         // ── 步骤 7：验证相邻末地 chunk [1, 0] 未受影响 ──
         System.out.println("--- D-2 Step 7: Verify adjacent End chunk unaffected ---");
-        String adjacentCheck = rcon.sendCommand(END + "execute if block "
-                + END_POS2.x() + " " + END_POS2.y() + " " + END_POS2.z()
-                + " minecraft:air");
-        assertTrue(adjacentCheck.isEmpty() || adjacentCheck.toLowerCase().contains("pass"),
-                "End adjacent chunk should be unaffected");
+        assertBlockInDimension("minecraft:the_end", END_POS2, "minecraft:bookshelf",
+                "Adjacent End chunk [1,0] should remain bookshelf after rolling back [0,0]");
         System.out.println("  ✓ Adjacent End chunk unaffected");
 
         System.out.println("=== D-2 End rollback TEST PASSED ===");
@@ -246,43 +240,17 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
         System.out.println("  Placed gold_block at nether " + ISO_NETHER_POS);
         System.out.println("  Placed gold_block at end " + ISO_END_POS);
 
-        // 主世界
-        world.setBlock(ISO_OW_POS, "minecraft:gold_block");
-        // 下界
-        rcon.sendCommand(NETHER + "setblock " + ISO_NETHER_POS.x() + " " + ISO_NETHER_POS.y()
-                + " " + ISO_NETHER_POS.z() + " minecraft:gold_block");
-        // 末地
-        rcon.sendCommand(END + "setblock " + ISO_END_POS.x() + " " + ISO_END_POS.y()
-                + " " + ISO_END_POS.z() + " minecraft:gold_block");
-
-        System.out.println("  Placed gold_block at overworld " + ISO_OW_POS);
-        System.out.println("  Placed gold_block at nether " + ISO_NETHER_POS);
-        System.out.println("  Placed gold_block at end " + ISO_END_POS);
-
         // ── 步骤 4：验证三个维度的金块 ──
         System.out.println("--- D-3 Step 4: Verify gold_block in all dimensions ---");
 
         // 等待区块完全生成后验证（setblock 触发异步生成）
         Thread.sleep(1000);
 
-        String owCheck = world.checkBlock(ISO_OW_POS, "minecraft:gold_block");
-        System.out.println("  Overworld check: '" + owCheck + "'");
-        assertTrue(owCheck.isEmpty() || owCheck.toLowerCase().contains("pass"),
-                "gold_block should be placed in overworld. Got: " + owCheck);
-
-        String netherCheck = rcon.sendCommand(NETHER + "execute if block "
-                + ISO_NETHER_POS.x() + " " + ISO_NETHER_POS.y() + " " + ISO_NETHER_POS.z()
-                + " minecraft:gold_block");
-        System.out.println("  Nether check: '" + netherCheck + "'");
-        assertTrue(netherCheck.isEmpty() || netherCheck.toLowerCase().contains("pass"),
-                "gold_block should be placed in nether. Got: " + netherCheck);
-
-        String endCheck = rcon.sendCommand(END + "execute if block "
-                + ISO_END_POS.x() + " " + ISO_END_POS.y() + " " + ISO_END_POS.z()
-                + " minecraft:gold_block");
-        System.out.println("  End check: '" + endCheck + "'");
-        assertTrue(endCheck.isEmpty() || endCheck.toLowerCase().contains("pass"),
-                "gold_block should be placed in end. Got: " + endCheck);
+        assertBlock(ISO_OW_POS, "minecraft:gold_block", "gold_block should be placed in overworld");
+        assertBlockInDimension("minecraft:the_nether", ISO_NETHER_POS, "minecraft:gold_block",
+                "gold_block should be placed in nether");
+        assertBlockInDimension("minecraft:the_end", ISO_END_POS, "minecraft:gold_block",
+                "gold_block should be placed in end");
 
         System.out.println("  ✓ All 3 dimensions have gold_block");
 
@@ -304,10 +272,13 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
         System.out.println("  All 3 dimensions changed to diamond_block");
 
         // 验证修改
-        assertTrue(world.checkBlock(ISO_OW_POS, "minecraft:diamond_block").isEmpty()
-                || world.checkBlock(ISO_OW_POS, "minecraft:diamond_block").toLowerCase().contains("pass"),
+        assertBlock(ISO_OW_POS, "minecraft:diamond_block",
                 "overworld should be diamond_block after modification");
-        System.out.println("  ✓ Overworld modification verified");
+        assertBlockInDimension("minecraft:the_nether", ISO_NETHER_POS, "minecraft:diamond_block",
+                "nether should be diamond_block after modification");
+        assertBlockInDimension("minecraft:the_end", ISO_END_POS, "minecraft:diamond_block",
+                "end should be diamond_block after modification");
+        System.out.println("  ✓ All 3 dimension modifications verified");
 
         // ── 步骤 8-10：仅回档主世界 chunk → 验证下界/末地保持不变 ──
         System.out.println("--- D-3 Step 8-10: Rollback ONLY overworld chunk ---");
@@ -318,24 +289,16 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
                 "Overworld rollback should succeed, got: " + owRollback);
 
         // 验证主世界已还原
-        assertTrue(world.checkBlock(ISO_OW_POS, "minecraft:gold_block").isEmpty()
-                || world.checkBlock(ISO_OW_POS, "minecraft:gold_block").toLowerCase().contains("pass"),
-                "Overworld gold_block should be restored");
+        assertBlock(ISO_OW_POS, "minecraft:gold_block", "Overworld gold_block should be restored");
         System.out.println("  ✓ Overworld gold_block restored");
 
         // 验证下界和末地仍为 diamond_block（未受影响）
-        String netherAfterOW = rcon.sendCommand(NETHER + "execute if block "
-                + ISO_NETHER_POS.x() + " " + ISO_NETHER_POS.y() + " " + ISO_NETHER_POS.z()
-                + " minecraft:diamond_block");
-        assertTrue(netherAfterOW.isEmpty() || netherAfterOW.toLowerCase().contains("pass"),
-                "Nether should still be diamond_block after overworld rollback. Got: " + netherAfterOW);
+        assertBlockInDimension("minecraft:the_nether", ISO_NETHER_POS, "minecraft:diamond_block",
+                "Nether should still be diamond_block after overworld rollback");
         System.out.println("  ✓ Nether correctly unaffected by overworld rollback");
 
-        String endAfterOW = rcon.sendCommand(END + "execute if block "
-                + ISO_END_POS.x() + " " + ISO_END_POS.y() + " " + ISO_END_POS.z()
-                + " minecraft:diamond_block");
-        assertTrue(endAfterOW.isEmpty() || endAfterOW.toLowerCase().contains("pass"),
-                "End should still be diamond_block after overworld rollback. Got: " + endAfterOW);
+        assertBlockInDimension("minecraft:the_end", ISO_END_POS, "minecraft:diamond_block",
+                "End should still be diamond_block after overworld rollback");
         System.out.println("  ✓ End correctly unaffected by overworld rollback");
 
         // ── 步骤 11-13：回档下界 chunk → 验证主世界/末地不变 ──
@@ -347,18 +310,12 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
                 "Nether rollback should succeed, got: " + netherRollback);
 
         // 验证下界已还原
-        assertTrue(rcon.sendCommand(NETHER + "execute if block "
-                + ISO_NETHER_POS.x() + " " + ISO_NETHER_POS.y() + " " + ISO_NETHER_POS.z()
-                + " minecraft:gold_block").isEmpty()
-                || rcon.sendCommand(NETHER + "execute if block "
-                        + ISO_NETHER_POS.x() + " " + ISO_NETHER_POS.y() + " " + ISO_NETHER_POS.z()
-                        + " minecraft:gold_block").toLowerCase().contains("pass"),
+        assertBlockInDimension("minecraft:the_nether", ISO_NETHER_POS, "minecraft:gold_block",
                 "Nether gold_block should be restored");
         System.out.println("  ✓ Nether gold_block restored");
 
         // 验证主世界不变（仍为 gold_block）
-        assertTrue(world.checkBlock(ISO_OW_POS, "minecraft:gold_block").isEmpty()
-                || world.checkBlock(ISO_OW_POS, "minecraft:gold_block").toLowerCase().contains("pass"),
+        assertBlock(ISO_OW_POS, "minecraft:gold_block",
                 "Overworld should remain gold_block after nether rollback");
         System.out.println("  ✓ Overworld unchanged after nether rollback");
 
@@ -371,33 +328,16 @@ public class MultiDimensionRollbackIT extends IntegrationTestBase {
                 "End rollback should succeed, got: " + endRollback);
 
         // 验证末地已还原
-        assertTrue(rcon.sendCommand(END + "execute if block "
-                + ISO_END_POS.x() + " " + ISO_END_POS.y() + " " + ISO_END_POS.z()
-                + " minecraft:gold_block").isEmpty()
-                || rcon.sendCommand(END + "execute if block "
-                        + ISO_END_POS.x() + " " + ISO_END_POS.y() + " " + ISO_END_POS.z()
-                        + " minecraft:gold_block").toLowerCase().contains("pass"),
+        assertBlockInDimension("minecraft:the_end", ISO_END_POS, "minecraft:gold_block",
                 "End gold_block should be restored");
         System.out.println("  ✓ End gold_block restored");
 
         // 最终验证：三个维度全部处于回档后状态（金块）
         System.out.println("--- D-3 Final: Verify all 3 dimensions in restored state ---");
-        assertTrue(world.checkBlock(ISO_OW_POS, "minecraft:gold_block").isEmpty()
-                || world.checkBlock(ISO_OW_POS, "minecraft:gold_block").toLowerCase().contains("pass"),
-                "Final verification: overworld should be gold_block");
-        assertTrue(rcon.sendCommand(NETHER + "execute if block "
-                + ISO_NETHER_POS.x() + " " + ISO_NETHER_POS.y() + " " + ISO_NETHER_POS.z()
-                + " minecraft:gold_block").isEmpty()
-                || rcon.sendCommand(NETHER + "execute if block "
-                        + ISO_NETHER_POS.x() + " " + ISO_NETHER_POS.y() + " " + ISO_NETHER_POS.z()
-                        + " minecraft:gold_block").toLowerCase().contains("pass"),
+        assertBlock(ISO_OW_POS, "minecraft:gold_block", "Final verification: overworld should be gold_block");
+        assertBlockInDimension("minecraft:the_nether", ISO_NETHER_POS, "minecraft:gold_block",
                 "Final verification: nether should be gold_block");
-        assertTrue(rcon.sendCommand(END + "execute if block "
-                + ISO_END_POS.x() + " " + ISO_END_POS.y() + " " + ISO_END_POS.z()
-                + " minecraft:gold_block").isEmpty()
-                || rcon.sendCommand(END + "execute if block "
-                        + ISO_END_POS.x() + " " + ISO_END_POS.y() + " " + ISO_END_POS.z()
-                        + " minecraft:gold_block").toLowerCase().contains("pass"),
+        assertBlockInDimension("minecraft:the_end", ISO_END_POS, "minecraft:gold_block",
                 "Final verification: end should be gold_block");
         System.out.println("  ✓ All 3 dimensions correctly restored after full rollback sequence");
 

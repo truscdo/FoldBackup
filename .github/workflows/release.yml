@@ -27,10 +27,18 @@ jobs:
           fetch-tags: true
 
       - name: Set up JDK 21
+        id: jdk21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Set up JDK 25
+        id: jdk25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
 
       - name: Resolve version
         id: version
@@ -53,31 +61,34 @@ jobs:
         env:
           OUTPUT: RELEASE_NOTES.md
 
+      - name: Build matrix jars
+        shell: bash
+        env:
+          JDK21_HOME: ${{ steps.jdk21.outputs.path }}
+          JDK25_HOME: ${{ steps.jdk25.outputs.path }}
+        run: bash ./build-matrix.sh --version "${{ steps.version.outputs.version }}"
+
       - name: Compose release body
         shell: bash
         run: |
           set -euo pipefail
-          minecraft="$(sed -n 's/^minecraft_version=//p' gradle.properties)"
-          neoforge="$(sed -n 's/^neo_version=//p' gradle.properties)"
           {
-            printf '**Minecraft %s** · **NeoForge %s** · **Java 21**\n\n' "$minecraft" "$neoforge"
+            echo "**Supported Minecraft / NeoForge versions** (CLI/TUI works on Java 21+):"
+            while IFS='|' read -r mc neo mc_range java_ver overlays || [[ -n "$mc" ]]; do
+              mc="${mc%$'\r'}"
+              neo="${neo%$'\r'}"
+              java_ver="${java_ver%$'\r'}"
+              [[ -z "$mc" || "$mc" == \#* ]] && continue
+              if [[ "$java_ver" == "25" ]]; then
+                java_req="Java 25 (Mod) / Java 21+ (CLI/TUI)"
+              else
+                java_req="Java 21+"
+              fi
+              printf -- '- Minecraft `%s` · NeoForge `%s` · %s\n' "$mc" "$neo" "$java_req"
+            done < version-matrix.txt
+            echo ""
             cat RELEASE_NOTES.md
           } > RELEASE_BODY.md
-
-      - name: Build jar
-        shell: bash
-        run: |
-          set -euo pipefail
-          chmod +x gradlew
-          ./gradlew jar -Pmod_version="${{ steps.version.outputs.version }}" --stacktrace
-
-      - name: Verify jar
-        shell: bash
-        run: |
-          set -euo pipefail
-          jar="build/libs/foldbackup-${{ steps.version.outputs.version }}.jar"
-          test -f "$jar"
-          ls -lh "$jar"
 
       - name: Publish release
         uses: softprops/action-gh-release@v3
@@ -85,7 +96,7 @@ jobs:
           name: FoldBackup v${{ steps.version.outputs.version }}
           tag_name: ${{ github.ref_name }}
           body_path: RELEASE_BODY.md
-          files: build/libs/foldbackup-${{ steps.version.outputs.version }}.jar
+          files: dist/foldbackup-*-${{ steps.version.outputs.version }}.jar
           fail_on_unmatched_files: true
           generate_release_notes: false
           prerelease: ${{ contains(steps.version.outputs.version, '-') }}
