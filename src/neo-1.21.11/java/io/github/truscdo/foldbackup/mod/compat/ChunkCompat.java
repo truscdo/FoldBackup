@@ -9,7 +9,7 @@ import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 import net.minecraft.world.level.chunk.storage.SerializableChunkData;
 
-/** 跨 MC 版本的区块反序列化适配器（1.21.11 ~ 26.2 实现）。 */
+/** 跨 MC 版本的区块反序列化适配器（1.21.11+ 实现）。 */
 public final class ChunkCompat {
     private ChunkCompat() {}
 

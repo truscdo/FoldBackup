@@ -67,7 +67,7 @@ foldbackup tui
 
 `snapshot rollback` ，其作用范围仅为指定维度中的指定区块，不表示整个世界回滚。
 
-- `--world <dir>` 指向目标维度目录：主世界使用 save 根目录，下界使用 `<save>/DIM-1`，末地使用 `<save>/DIM1`，自定义维度使用 `<save>/dimensions/<namespace>/<path>`。程序根据目录确定快照中的维度路径。
+- `--world <dir>` 指向目标维度目录：`1.21.x` 及更早版本中主世界使用 save 根目录、下界使用 `<save>/DIM-1`、末地使用 `<save>/DIM1`；`26.1+` 原版维度位于 `<save>/dimensions/minecraft/overworld`（或 `the_nether` / `the_end`），自定义维度使用 `<save>/dimensions/<namespace>/<path>`。程序根据目录确定快照中的维度路径。
 - `--chunk <x> <z>` 接收有符号整数区块坐标，不是方块坐标。方块坐标换算为区块坐标时除以 16 并向下取整。
 - `--scope <all|blocks|entities>` 控制回档范围（默认 `all`）：
   - `all`：恢复指定区块的地形、方块实体、可恢复的实体数据，以及该区块的 POI 列；实体冲突或跳过情况需在结果中报告。

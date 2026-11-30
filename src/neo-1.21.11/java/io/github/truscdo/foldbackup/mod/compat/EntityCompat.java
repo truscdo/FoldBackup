@@ -15,7 +15,7 @@ import net.minecraft.world.phys.AABB;
 import java.util.Map;
 import java.util.Optional;
 
-/** 跨 MC 版本的实体序列化/加载、骑乘与村民 POI 适配器（1.21.11 ~ 26.2+ 实现）。 */
+/** 跨 MC 版本的实体序列化/加载、骑乘与村民 POI 适配器（1.21.11+ 实现）。 */
 public final class EntityCompat {
     private EntityCompat() {}
 

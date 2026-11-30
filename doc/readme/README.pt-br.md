@@ -8,7 +8,7 @@ Os snapshots usam um esquema de deduplicação de conteúdo semelhante ao Git: c
 
 O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferramenta independente. Ele fornece uma interface de linha de comando (CLI) e um menu interativo (TUI), permitindo usar seus recursos enquanto o servidor está offline.
 
-- **Ambiente**: Minecraft `1.21.1`, NeoForge `21.1+`, Java `21+` (os recursos oferecidos pelo modo CLI / TUI independente não estão vinculados à versão do jogo e são compatíveis com a maioria das versões do Minecraft)
+- **Ambiente**: Compilações específicas por versão para Minecraft `1.21.1` (NeoForge `21.1.1+`, Java `21+`), `1.21.11` (NeoForge `21.11.45+`, Java `21+`), `26.1.2` (NeoForge `26.1.2.71+`, Java `25+`), `26.2` (NeoForge `26.2.0.57+`, Java `25+`) e `26.3` (NeoForge `26.3.0.76+`, Java `25+`). O modo CLI / TUI independente funciona no Java `21+`, não está vinculado à versão do jogo e é compatível com a maioria das versões do Minecraft.
 - **Instalação**: Necessária apenas no **servidor** (ou cliente singleplayer); jogadores que se conectam ao servidor **não** precisam instalar este mod em seus clientes para usar todos os recursos (incluindo prévias de chunks históricos dentro do jogo)
 
 ## Recursos
@@ -215,7 +215,7 @@ Copie o ID do snapshot desejado na lista e restaure o chunk. O comando a seguir 
 java -jar ../mods/foldbackup-<version>.jar snapshot rollback <snapshot-id> --world ../world --chunk <chunk-x> <chunk-z> [--scope <all|blocks|entities>]
 ```
 
-`--world` aponta para o diretório da dimensão de destino: use a raiz do mundo para a superfície (Overworld), `../world/DIM-1` para o Nether, `../world/DIM1` para o End, ou o diretório `dimensions/<namespace>/<path>` correspondente para uma dimensão personalizada. `--chunk` recebe coordenadas de chunk inteiras com sinal, e não coordenadas de bloco. `--scope` usa `all` por padrão, ou pode ser definido como `blocks` (apenas terreno, entidades de bloco e POI) ou `entities` (apenas entidades). A CLI pede confirmação antes de prosseguir; adicione `--yes` para pular a confirmação.
+`--world` aponta para o diretório da dimensão de destino: no `1.21.x` e anteriores, use a raiz do mundo para a superfície (Overworld), `../world/DIM-1` para o Nether e `../world/DIM1` para o End; no `26.1+`, as dimensões originais ficam em `../world/dimensions/minecraft/overworld` (ou `the_nether` / `the_end`), e dimensões personalizadas usam o diretório `dimensions/<namespace>/<path>`. `--chunk` recebe coordenadas de chunk inteiras com sinal, e não coordenadas de bloco. `--scope` usa `all` por padrão, ou pode ser definido como `blocks` (apenas terreno, entidades de bloco e POI) ou `entities` (apenas entidades). A CLI pede confirmação antes de prosseguir; adicione `--yes` para pular a confirmação.
 
 Por padrão, a CLI restaura o terreno do chunk de destino, entidades de bloco, dados de entidades recuperáveis e os pontos de interesse (POI) daquele chunk exatamente como registrados no snapshot, incluindo a ocupação de tickets. Ela não restaura dados de jogadores nem configurações gerais do mundo.
 

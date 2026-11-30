@@ -8,7 +8,7 @@ FoldBackup 是面向 Minecraft NeoForge 服务端的世界备份工具，支持�
 
 同一个 JAR 既可以安装为 NeoForge 模组，也可以作为独立工具运行，提供独立命令行（CLI）和交互菜单（TUI），方便在服务器关闭时使用功能。
 
-- **运行环境**：Minecraft `1.21.1`、NeoForge `21.1+`、Java `21+`（独立 CLI / TUI 模式提供的功能不受游戏版本限制，可以兼容大部分 MC 版本）
+- **运行环境**：按游戏版本分别提供适配构建，支持 Minecraft `1.21.1`（NeoForge `21.1.1+`、Java `21+`）、`1.21.11`（NeoForge `21.11.45+`、Java `21+`）、`26.1.2`（NeoForge `26.1.2.71+`、Java `25+`）、`26.2`（NeoForge `26.2.0.57+`、Java `25+`）、`26.3`（NeoForge `26.3.0.76+`、Java `25+`）；独立 CLI / TUI 模式可在 Java `21+` 上运行，不受游戏版本限制，兼容大部分 MC 版本
 - **安装要求**：仅需安装在**服务端**（或单机客户端）；连入服务器的玩家客户端**无需**安装本模组即可使用全部功能（包括游戏内区块历史预览）
 
 ## 主要功能
@@ -217,7 +217,7 @@ java -jar ../mods/foldbackup-<版本>.jar snapshot list
 java -jar ../mods/foldbackup-<版本>.jar snapshot rollback <快照ID> --world ../world --chunk <区块X> <区块Z> [--scope <all|blocks|entities>]
 ```
 
-`--world` 指向目标维度目录：主世界使用存档根目录，下界使用 `../world/DIM-1`，末地使用 `../world/DIM1`，自定义维度使用其 `dimensions/<命名空间>/<路径>` 目录。`--chunk` 接收有符号整数区块坐标，不是方块坐标。`--scope` 默认为 `all`，也可指定为 `blocks`（仅地形、方块实体与 POI）或 `entities`（仅实体）。CLI 会在执行前要求确认；可追加 `--yes` 跳过确认。
+`--world` 指向目标维度目录：`1.21.x` 及更早版本中主世界使用存档根目录、下界使用 `../world/DIM-1`、末地使用 `../world/DIM1`；`26.1+` 原版维度位于 `../world/dimensions/minecraft/overworld`（或 `the_nether` / `the_end`），自定义维度使用其 `dimensions/<命名空间>/<路径>` 目录。`--chunk` 接收有符号整数区块坐标，不是方块坐标。`--scope` 默认为 `all`，也可指定为 `blocks`（仅地形、方块实体与 POI）或 `entities`（仅实体）。CLI 会在执行前要求确认；可追加 `--yes` 跳过确认。
 
 默认情况下，CLI 会恢复目标区块的地形、方块实体、可恢复的实体数据，以及快照中该区块的兴趣点（POI）数据，包括票据占用状态；不会恢复玩家数据或世界级配置。
 

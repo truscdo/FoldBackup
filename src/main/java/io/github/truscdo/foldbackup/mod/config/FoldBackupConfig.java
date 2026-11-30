@@ -4,7 +4,6 @@ import io.github.truscdo.foldbackup.core.backup.BackupFilter;
 import io.github.truscdo.foldbackup.core.backup.RetentionPolicy;
 import io.github.truscdo.foldbackup.mod.i18n.FoldBackupLanguages;
 import net.neoforged.fml.ModContainer;
-import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 import java.nio.file.Path;
@@ -50,11 +49,11 @@ public class FoldBackupConfig {
         private final ModConfigSpec spec;
 
         /**
-         * 构建配置并注册为 NeoForge 的 {@code SERVER} 配置。
+         * 构建配置并向 NeoForge 注册（默认配置文件名为 {@code foldbackup-server.toml}）。
          */
         public FoldBackupConfig(ModContainer container) {
                 this();
-                container.registerConfig(ModConfig.Type.SERVER, spec);
+                ConfigCompat.registerConfig(container, spec);
         }
 
         /**

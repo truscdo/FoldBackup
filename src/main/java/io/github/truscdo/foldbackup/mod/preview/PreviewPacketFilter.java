@@ -86,7 +86,8 @@ final class PreviewPacketFilter extends ChannelOutboundHandlerAdapter {
         if (packet instanceof ClientboundBlockEntityDataPacket update && contains(update.getPos())) return null;
         if (packet instanceof ClientboundBlockEventPacket event && contains(event.getPos())) return null;
         if (packet instanceof ClientboundLevelChunkWithLightPacket chunk
-                && chunk.getX() == targetX && chunk.getZ() == targetZ) return null;
+                && PreviewPacketCompat.chunkX(chunk) == targetX
+                && PreviewPacketCompat.chunkZ(chunk) == targetZ) return null;
         return packet;
     }
 

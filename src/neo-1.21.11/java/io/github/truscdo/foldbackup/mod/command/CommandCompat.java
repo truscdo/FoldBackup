@@ -8,7 +8,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.Permissions;
 
-/** 跨 MC 版本的命令权限、单机主机判定与聊天事件适配器（1.21.11 ~ 26.2 实现）。 */
+/** 跨 MC 版本的命令权限、单机主机判定与聊天事件适配器（1.21.11+ 实现）。 */
 final class CommandCompat {
     private CommandCompat() {}
 
