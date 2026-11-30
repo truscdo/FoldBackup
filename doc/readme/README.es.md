@@ -324,7 +324,7 @@ El archivo de configuración se encuentra por defecto en `config/foldbackup-serv
 
 | Opción | Valor por defecto | Descripción |
 | --- | --- | --- |
-| `general.enabled` | `true` | Activar las copias de seguridad automáticas |
+| `general.enabled` | `true` | Activar las copias de seguridad automáticas (programadas, al iniciar y al detener; los comandos manuales `/foldbackup backup` siguen disponibles) |
 | `general.backupPath` | `./foldbackups` | Raíz de copias relativa al directorio de trabajo del servidor; también admite rutas absolutas. Un servidor dedicado la usa como repositorio; en un jugador se crea un repositorio por cada carpeta de mundo dentro de ella |
 | `general.compressionLevel` | `6` | Nivel de compresión Zstd, de 1 a 22 |
 | `scheduling.intervalMinutes` | `30` | Tiempo acumulado con jugadores conectados entre copias automáticas, en minutos |

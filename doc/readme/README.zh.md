@@ -326,7 +326,7 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 
 | 配置 | 默认值 | 含义 |
 | --- | --- | --- |
-| `general.enabled` | `true` | 开启自动备份 |
+| `general.enabled` | `true` | 开启自动备份（包括定时、启动时与关闭时备份；关闭后仍可使用手动 `/foldbackup backup` 命令） |
 | `general.backupPath` | `./foldbackups` | 相对于服务端运行目录的备份根，也支持绝对路径。专用服务器直接以它为仓库；单机在其下按存档目录名各建一个仓库 |
 | `general.compressionLevel` | `6` | Zstd 压缩级别，范围 1–22 |
 | `scheduling.intervalMinutes` | `30` | 自动备份的玩家在线时间累计间隔，单位分钟 |

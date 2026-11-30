@@ -324,7 +324,7 @@ O arquivo de configuração fica localizado em `config/foldbackup-server.toml` n
 
 | Opção | Padrão | Descrição |
 | --- | --- | --- |
-| `general.enabled` | `true` | Ativar backups automáticos |
+| `general.enabled` | `true` | Ativar backups automáticos (agendados, ao iniciar e ao desligar; os comandos manuais `/foldbackup backup` continuam disponíveis) |
 | `general.backupPath` | `./foldbackups` | Raiz de backups relativa ao diretório de trabalho do servidor; caminhos absolutos também são suportados. Um servidor dedicado a utiliza como repositório; o singleplayer cria um repositório por pasta de mundo dentro dela |
 | `general.compressionLevel` | `6` | Nível de compactação Zstd, de 1 a 22 |
 | `scheduling.intervalMinutes` | `30` | Tempo acumulado com jogadores online entre backups automáticos, em minutos |

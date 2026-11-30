@@ -369,7 +369,7 @@ The configuration file is located at `config/foldbackup-server.toml` in the work
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `general.enabled` | `true` | Enable automatic backups |
+| `general.enabled` | `true` | Enable automatic backups (scheduled, startup, and shutdown; manual `/foldbackup backup` commands remain available) |
 | `general.backupPath` | `./foldbackups` | Backup root relative to the server's working directory; absolute paths are also supported. A dedicated server uses it as the repository; singleplayer creates one repository per world folder under it |
 | `general.compressionLevel` | `6` | Zstd compression level, from 1 to 22 |
 | `scheduling.intervalMinutes` | `30` | Accumulated player online time between automatic backups, in minutes |

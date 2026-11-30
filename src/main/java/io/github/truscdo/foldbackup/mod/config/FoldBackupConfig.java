@@ -66,7 +66,8 @@ public class FoldBackupConfig {
                 // General
                 builder.comment("General settings").push("general");
                 enabled = builder
-                                .comment("Enable automatic backups")
+                                .comment("Enable automatic backups (scheduled, on start, and on stop). "
+                                                + "Manual /foldbackup backup commands still work when disabled.")
                                 .define("enabled", true);
                 backupPath = builder
                                 .comment("Backup root (relative to game dir, or absolute). "

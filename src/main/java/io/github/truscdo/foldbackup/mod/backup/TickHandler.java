@@ -43,7 +43,8 @@ public class TickHandler {
         BackupScheduler scheduler = mod.getScheduler();
         if (scheduler != null && executor != null) {
             boolean hasPlayers = mod.getServer() != null && mod.getServer().getPlayerCount() > 0;
-            tickScheduledBackup(scheduler, executor, hasPlayers, System.currentTimeMillis());
+            tickScheduledBackup(scheduler, executor, mod.getConfig().isEnabled(), hasPlayers,
+                    System.currentTimeMillis());
         }
 
         // 限速的任务进度日志
@@ -54,11 +55,13 @@ public class TickHandler {
     }
 
     /**
-     * 推进定时备份调度：仅在真正受理启动时记录触发日志，
-     * 冷却跳过在同一等待周期内按边沿只记录一次，避免重复刷屏。
+     * 推进定时备份调度：自动备份关闭时直接跳过，避免继续累积在线时间；
+     * 仅在真正受理启动时记录触发日志，冷却跳过在同一等待周期内按边沿只记录一次，避免重复刷屏。
      */
     static void tickScheduledBackup(BackupScheduler scheduler, BackupExecutor executor,
-            boolean hasPlayers, long nowMillis) {
+            boolean autoBackupEnabled, boolean hasPlayers, long nowMillis) {
+        if (!autoBackupEnabled)
+            return;
         if (!scheduler.shouldTrigger(hasPlayers))
             return;
         if (executor.isBackupRunning())

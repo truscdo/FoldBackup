@@ -72,6 +72,12 @@ public class BackupExecutor {
 
     private static final PlayerWarning NOOP_WARNING = (key, args) -> {};
 
+    /** 仅用于跨包单元测试子类。 */
+    protected BackupExecutor() {
+        this(Runnable::run, NOOP_WARNING, NOOP_WARNING, null, null, null, null, null,
+                () -> 0L, System::currentTimeMillis);
+    }
+
     public BackupExecutor(MinecraftServer server, WorldAccessor worldAccessor,
             BackupCoordinator coordinator, FoldBackupConfig config,
             BackupScheduler scheduler, ExecutorService backupExecutor,
