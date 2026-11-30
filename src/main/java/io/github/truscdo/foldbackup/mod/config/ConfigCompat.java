@@ -9,6 +9,6 @@ final class ConfigCompat {
     private ConfigCompat() {}
 
     static void registerConfig(ModContainer container, ModConfigSpec spec) {
-        container.registerConfig(ModConfig.Type.SERVER, spec);
+        container.registerConfig(ModConfig.Type.COMMON, spec, "foldbackup-server.toml");
     }
 }

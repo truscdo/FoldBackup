@@ -49,7 +49,7 @@ public class FoldBackupConfig {
         private final ModConfigSpec spec;
 
         /**
-         * 构建配置并向 NeoForge 注册（默认配置文件名为 {@code foldbackup-server.toml}）。
+         * 构建配置并向 NeoForge 注册（固定配置文件名为 {@code foldbackup-server.toml}）。
          */
         public FoldBackupConfig(ModContainer container) {
                 this();
