@@ -82,7 +82,17 @@ sourceSets {
 }
 
 sourceSets.test.java {
-    exclude coreTestClassPatterns
+    if (mcVersion == '1.21.1') {
+        srcDir 'src/compatTest/java'
+        exclude coreTestClassPatterns
+    } else {
+        setSrcDirs(['src/compatTest/java'])
+    }
+}
+// 非 1.21.1 仅编译 src/compatTest/java，不含 src/test/java 中的 RetryingTempDirFactory；
+// 需清空 test.resources 以避免加载引用该工厂的 junit-platform.properties 导致 JUnit 启动失败。
+if (mcVersion != '1.21.1') {
+    sourceSets.test.resources.setSrcDirs([])
 }
 
 def layerRoots = [file('src/main/java')] + activeOverlays.collect { file("src/${it}/java") }
@@ -165,11 +175,9 @@ neoForge {
         }
     }
 
-    if (mcVersion == '1.21.1') {
-        unitTest {
-            enable()
-            testedMod = mods.foldbackup
-        }
+    unitTest {
+        enable()
+        testedMod = mods.foldbackup
     }
 }
 
@@ -296,12 +304,10 @@ tasks.named('test', Test) {
     ).asPath
 }
 
-if (mcVersion != '1.21.1') {
-    ['compileTestJava', 'processTestResources', 'testClasses', 'test'].each { taskName ->
-        tasks.named(taskName).configure {
-            enabled = false
-        }
-    }
+tasks.register('compatTest') {
+    description = 'Run cross-version adapter and compat helper unit tests via NeoForge unitTest (on 1.21.1 runs full mod test suite including compatTest)'
+    group = 'verification'
+    dependsOn tasks.named('test')
 }
 
 // ── Integration Test source set ──

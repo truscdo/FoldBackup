@@ -21,7 +21,7 @@ load_env() {
 
 usage() {
   cat <<'EOF'
-Usage: ./build-matrix.sh [OPTIONS] [MC_VERSION]
+Usage: ./matrix-build.sh [OPTIONS] [MC_VERSION]
 
 Build FoldBackup jars for all (or a single) Minecraft version in version-matrix.txt
 and archive artifacts into the flat dist/ directory.

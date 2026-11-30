@@ -7,8 +7,8 @@ import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongArrayTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.StringTag;
-import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -21,9 +21,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class UniversalCompatHelpersTest {
 
     @BeforeAll
-    static void bootstrap() {
+    static void detectVersion() {
         SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
     }
 
     @Test
@@ -39,16 +38,28 @@ class UniversalCompatHelpersTest {
             ChunkPos pos = new ChunkPos(c[0], c[1]);
             assertEquals(c[0], ChunkPosUtil.x(pos));
             assertEquals(c[1], ChunkPosUtil.z(pos));
-            assertEquals(pos.toLong(), ChunkPosUtil.pack(pos));
-            assertEquals(pos.toLong(), ChunkPosUtil.pack(c[0], c[1]));
+
+            long expectedPacked = ((long) c[0] & 0xFFFFFFFFL) | (((long) c[1] & 0xFFFFFFFFL) << 32);
+            long packedFromPos = ChunkPosUtil.pack(pos);
+            long packedFromCoords = ChunkPosUtil.pack(c[0], c[1]);
+            assertEquals(expectedPacked, packedFromPos);
+            assertEquals(expectedPacked, packedFromCoords);
+            assertEquals(c[0], (int) packedFromPos);
+            assertEquals(c[1], (int) (packedFromPos >>> 32));
         }
+
+        assertEquals(0L, ChunkPosUtil.pack(0, 0));
+        assertEquals(0xFFFFFFFF00000001L, ChunkPosUtil.pack(1, -1));
+        assertEquals(0x00000001FFFFFFFFL, ChunkPosUtil.pack(-1, 1));
     }
 
     @Test
     void nbtReadHandlesPrimitivesCompoundsListsUuidsAndDataVersion() {
+        int expectedVersion = NbtUtils.getDataVersion(NbtUtils.addCurrentDataVersion(new CompoundTag()), -1);
         int currentVersion = NbtRead.currentDataVersion();
         assertTrue(currentVersion > 0);
-        assertEquals(SharedConstants.getCurrentVersion().getDataVersion().getVersion(), currentVersion);
+        assertEquals(expectedVersion, currentVersion);
+        assertEquals(currentVersion, NbtRead.currentDataVersion());
 
         CompoundTag tag = new CompoundTag();
         tag.putInt("DataVersion", currentVersion);

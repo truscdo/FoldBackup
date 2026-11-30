@@ -66,7 +66,7 @@ jobs:
         env:
           JDK21_HOME: ${{ steps.jdk21.outputs.path }}
           JDK25_HOME: ${{ steps.jdk25.outputs.path }}
-        run: bash ./build-matrix.sh --version "${{ steps.version.outputs.version }}"
+        run: bash ./matrix-build.sh --version "${{ steps.version.outputs.version }}"
 
       - name: Compose release body
         shell: bash
