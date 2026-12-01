@@ -1,6 +1,7 @@
 package io.github.truscdo.foldbackup.mod.rollback;
 
 import com.mojang.serialization.Lifecycle;
+import io.github.truscdo.foldbackup.mod.compat.ChunkCompat;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.registries.Registries;
@@ -80,7 +81,7 @@ class InMemoryChunkRollbackHandlerTest {
     }
 
     @Test
-    void setLightCorrectFalseMarksChunkUnsaved() {
+    void chunkCompatMarkUnsavedMarksChunkUnsaved() {
         MappedRegistry<Biome> biomes = new MappedRegistry<>(Registries.BIOME, Lifecycle.experimental());
         Biome minimalBiome = new Biome.BiomeBuilder()
                 .hasPrecipitation(false)
@@ -102,7 +103,7 @@ class InMemoryChunkRollbackHandlerTest {
         chunk.setUnsaved(false);
         assertFalse(chunk.isUnsaved());
 
-        chunk.setLightCorrect(false);
+        ChunkCompat.markUnsaved(chunk);
         assertTrue(chunk.isUnsaved());
     }
 }

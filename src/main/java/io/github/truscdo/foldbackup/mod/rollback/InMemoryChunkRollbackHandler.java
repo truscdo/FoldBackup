@@ -144,8 +144,7 @@ public class InMemoryChunkRollbackHandler {
 
         // ── 步骤 9：应用实体回档（POI 票据要按回档后的村民记忆计算） ──
         try {
-            // 替换 sections 后光照立即失效；setLightCorrect(false) 在全版本内部同时触发标脏（setUnsaved/markUnsaved）。
-            liveChunk.setLightCorrect(false);
+            ChunkCompat.markUnsaved(liveChunk);
             if (entities != null) {
                 entities.apply();
             }
@@ -162,8 +161,11 @@ public class InMemoryChunkRollbackHandler {
 
         // ── 步骤 11：环境修复 ──
         try {
+            // 标记光照需要重新计算——false 告诉 MC 内置光照引擎处理排队数据；true 则会跳过。
+            liveChunk.setLightCorrect(false);
             fixupLighting(level, chunkX, chunkZ);
             syncClients(level, liveChunk, chunkX, chunkZ);
+            ChunkCompat.markUnsaved(liveChunk);
         } catch (Exception e) {
             return failure("foldbackup.rollback.failure.environment", e);
         }

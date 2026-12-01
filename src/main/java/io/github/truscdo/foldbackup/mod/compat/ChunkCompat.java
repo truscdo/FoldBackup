@@ -20,4 +20,9 @@ public final class ChunkCompat {
             CompoundTag chunkNbt) {
         return ChunkSerializer.read(level, poiManager, storageInfo, chunkPos, chunkNbt);
     }
+
+    /** 显式将区块标记为脏数据，确保内存回滚后的更改会持久化到区域文件。 */
+    public static void markUnsaved(ChunkAccess chunk) {
+        chunk.setUnsaved(true);
+    }
 }
