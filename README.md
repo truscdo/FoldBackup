@@ -8,7 +8,7 @@ Snapshots use a Git-like content deduplication scheme: each backup records only 
 
 The same JAR can be installed as a NeoForge mod or run as a standalone tool. It provides a command-line interface (CLI) and an interactive menu (TUI), so you can use its features while the server is offline.
 
-- **Environment**: Supported builds for Minecraft `1.21.1` (NeoForge `21.1.1+`, Java `21+`), `1.21.11` (NeoForge `21.11.45+`, Java `21+`), `26.1.2` (NeoForge `26.1.2.71+`, Java `25+`), `26.2` (NeoForge `26.2.0.57+`, Java `25+`), and `26.3` (NeoForge `26.3.0.76+`, Java `25+`); each JAR targets its specific Minecraft version. Standalone CLI / TUI mode runs on Java `21+` and is compatible with most Minecraft versions.
+- **Environment**: Supported builds for Minecraft `1.21.1` (NeoForge `21.1.1+`, Java `21+`), `1.21.11` (NeoForge `21.11.42+`, Java `21+`), `26.1.2` (NeoForge `26.1.2.71+`, Java `25+`), `26.2` (NeoForge `26.2.0.57+`, Java `25+`), and `26.3` (NeoForge `26.3.0.76+`, Java `25+`); each JAR targets its specific Minecraft version. Standalone CLI / TUI mode runs on Java `21+` and is compatible with most Minecraft versions.
 - **Installation**: Only required on the **server** (or singleplayer client); players connecting to the server do **not** need to install this mod on their clients to use all features (including in-game historical chunk previews)
 
 ## Features

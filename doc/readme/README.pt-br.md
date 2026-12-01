@@ -8,7 +8,7 @@ Os snapshots usam um esquema de deduplicação de conteúdo semelhante ao Git: c
 
 O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferramenta independente. Ele fornece uma interface de linha de comando (CLI) e um menu interativo (TUI), permitindo usar seus recursos enquanto o servidor está offline.
 
-- **Ambiente**: Compilações específicas por versão para Minecraft `1.21.1` (NeoForge `21.1.1+`, Java `21+`), `1.21.11` (NeoForge `21.11.45+`, Java `21+`), `26.1.2` (NeoForge `26.1.2.71+`, Java `25+`), `26.2` (NeoForge `26.2.0.57+`, Java `25+`) e `26.3` (NeoForge `26.3.0.76+`, Java `25+`). O modo CLI / TUI independente funciona no Java `21+`, não está vinculado à versão do jogo e é compatível com a maioria das versões do Minecraft.
+- **Ambiente**: Compilações específicas por versão para Minecraft `1.21.1` (NeoForge `21.1.1+`, Java `21+`), `1.21.11` (NeoForge `21.11.42+`, Java `21+`), `26.1.2` (NeoForge `26.1.2.71+`, Java `25+`), `26.2` (NeoForge `26.2.0.57+`, Java `25+`) e `26.3` (NeoForge `26.3.0.76+`, Java `25+`). O modo CLI / TUI independente funciona no Java `21+`, não está vinculado à versão do jogo e é compatível com a maioria das versões do Minecraft.
 - **Instalação**: Necessária apenas no **servidor** (ou cliente singleplayer); jogadores que se conectam ao servidor **não** precisam instalar este mod em seus clientes para usar todos os recursos (incluindo prévias de chunks históricos dentro do jogo)
 
 ## Recursos

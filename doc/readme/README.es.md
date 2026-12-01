@@ -8,7 +8,7 @@ Las instantáneas utilizan un esquema de deduplicación de contenido similar a G
 
 El mismo archivo JAR puede instalarse como un mod de NeoForge o ejecutarse como una herramienta independiente. Ofrece una interfaz de línea de comandos (CLI) y un menú interactivo (TUI) para poder usar sus funciones mientras el servidor está apagado.
 
-- **Entorno**: Compilaciones específicas por versión para Minecraft `1.21.1` (NeoForge `21.1.1+`, Java `21+`), `1.21.11` (NeoForge `21.11.45+`, Java `21+`), `26.1.2` (NeoForge `26.1.2.71+`, Java `25+`), `26.2` (NeoForge `26.2.0.57+`, Java `25+`) y `26.3` (NeoForge `26.3.0.76+`, Java `25+`). El modo independiente CLI / TUI funciona con Java `21+`, no depende de la versión del juego y es compatible con la mayoría de las versiones de Minecraft.
+- **Entorno**: Compilaciones específicas por versión para Minecraft `1.21.1` (NeoForge `21.1.1+`, Java `21+`), `1.21.11` (NeoForge `21.11.42+`, Java `21+`), `26.1.2` (NeoForge `26.1.2.71+`, Java `25+`), `26.2` (NeoForge `26.2.0.57+`, Java `25+`) y `26.3` (NeoForge `26.3.0.76+`, Java `25+`). El modo independiente CLI / TUI funciona con Java `21+`, no depende de la versión del juego y es compatible con la mayoría de las versiones de Minecraft.
 - **Instalación**: Solo se requiere en el **servidor** (o en el cliente para un jugador); los jugadores que se conecten al servidor **no** necesitan instalar este mod en sus clientes para usar todas las funciones (incluidas las vistas previas de chunks históricos dentro del juego)
 
 ## Características
