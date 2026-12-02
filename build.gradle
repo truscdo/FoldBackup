@@ -364,6 +364,17 @@ tasks.register('integrationTest', Test) {
     systemProperty 'foldbackup.mcVersion', mcVersion
     systemProperty 'foldbackup.buildDir', layout.buildDirectory.get().asFile.absolutePath
     systemProperty 'foldbackup.runDir', layout.buildDirectory.dir("integrationTest/run-${mcVersion}").get().asFile.absolutePath
+    [
+            'foldbackup.serverPort',
+            'foldbackup.rconPort',
+            'foldbackup.serverXmx',
+            'foldbackup.serverActiveProcessors',
+    ].each { propName ->
+        def propVal = System.getProperty(propName)
+        if (propVal != null && !propVal.isBlank()) {
+            systemProperty propName, propVal
+        }
+    }
 
     // Keep one worker JVM so SharedServerExtension shares a single NeoForge server across classes
     maxParallelForks = 1

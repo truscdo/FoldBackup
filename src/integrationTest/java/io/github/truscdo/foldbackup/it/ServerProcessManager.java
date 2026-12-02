@@ -37,6 +37,11 @@ public class ServerProcessManager implements AutoCloseable {
     private static final long SERVER_STOP_TIMEOUT_MS = Duration.ofSeconds(30).toMillis();
     private static final long PROCESS_KILL_TIMEOUT_MS = Duration.ofSeconds(15).toMillis();
     private static final long WORLD_LOCK_TIMEOUT_MS = Duration.ofSeconds(15).toMillis();
+    static final String PROP_SERVER_XMX = "foldbackup.serverXmx";
+    static final String ENV_SERVER_XMX = "FOLDBACKUP_SERVER_XMX";
+    static final String DEFAULT_SERVER_XMX = "1536m";
+    static final String PROP_SERVER_ACTIVE_PROCESSORS = "foldbackup.serverActiveProcessors";
+    static final String ENV_SERVER_ACTIVE_PROCESSORS = "FOLDBACKUP_SERVER_ACTIVE_PROCESSORS";
     /** Windows 上服务器进程刚退出时文件句柄可能延迟释放，删除需要退避重试。 */
     private static final int DELETE_ATTEMPTS = 20;
     private static final long DELETE_RETRY_DELAY_MS = 100;
@@ -144,6 +149,56 @@ public class ServerProcessManager implements AutoCloseable {
                 serverProcess, stdoutLog);
     }
 
+    static List<String> buildServerJvmTuningArgs() {
+        return buildServerJvmTuningArgs(
+                System.getProperty(PROP_SERVER_XMX),
+                System.getenv(ENV_SERVER_XMX),
+                System.getProperty(PROP_SERVER_ACTIVE_PROCESSORS),
+                System.getenv(ENV_SERVER_ACTIVE_PROCESSORS));
+    }
+
+    static List<String> buildServerJvmTuningArgs(
+            String xmxProp, String xmxEnv, String activeProcProp, String activeProcEnv) {
+        List<String> args = new ArrayList<>();
+
+        String rawXmx = firstNonBlank(xmxProp, xmxEnv);
+        String resolvedXmx = rawXmx != null ? rawXmx.trim() : DEFAULT_SERVER_XMX;
+        String sizePart = resolvedXmx.startsWith("-Xmx") ? resolvedXmx.substring(4) : resolvedXmx;
+        if (!sizePart.matches("^\\d+[kKmMgG]?$")) {
+            throw new IllegalArgumentException(
+                    "Invalid server -Xmx value: '" + resolvedXmx + "' (expected e.g. 1536m or 2G)");
+        }
+        args.add("-Xmx" + sizePart);
+
+        String rawProcs = firstNonBlank(activeProcProp, activeProcEnv);
+        if (rawProcs != null) {
+            String trimmedProcs = rawProcs.trim();
+            int count;
+            try {
+                count = Integer.parseInt(trimmedProcs);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(
+                        "Invalid ActiveProcessorCount value: '" + rawProcs + "'", e);
+            }
+            if (count <= 0) {
+                throw new IllegalArgumentException(
+                        "ActiveProcessorCount must be positive, got: " + count);
+            }
+            args.add("-XX:ActiveProcessorCount=" + count);
+        }
+        return args;
+    }
+
+    private static String firstNonBlank(String primary, String fallback) {
+        if (primary != null && !primary.isBlank()) {
+            return primary;
+        }
+        if (fallback != null && !fallback.isBlank()) {
+            return fallback;
+        }
+        return null;
+    }
+
     /** 使用已生成的 devlaunch 参数，持有实际服务器 JVM 的进程。 */
     private void startServerProcess() throws IOException {
         Path moddev = Path.of(System.getProperty("foldbackup.buildDir",
@@ -156,18 +211,25 @@ public class ServerProcessManager implements AutoCloseable {
         String modFolders = System.getProperty("foldbackup.modFolders");
         if (modFolders == null)
             throw new IOException("Missing foldbackup.modFolders from integrationTest task");
-        ProcessBuilder pb = new ProcessBuilder(javaTool("java"),
-                "@" + moddev.resolve("serverRunClasspath.txt"),
-                "@" + moddev.resolve("serverRunVmArgs.txt"),
-                "-Dfoldbackup.testMode=true", "-Djava.awt.headless=true",
-                "-Dfml.modFolders=" + modFolders,
-                "net.neoforged.devlaunch.Main", "@" + moddev.resolve("serverRunProgramArgs.txt"));
+        List<String> jvmTuningArgs = buildServerJvmTuningArgs();
+        List<String> command = new ArrayList<>();
+        command.add(javaTool("java"));
+        command.add("@" + moddev.resolve("serverRunClasspath.txt"));
+        command.add("@" + moddev.resolve("serverRunVmArgs.txt"));
+        command.addAll(jvmTuningArgs);
+        command.add("-Dfoldbackup.testMode=true");
+        command.add("-Djava.awt.headless=true");
+        command.add("-Dfml.modFolders=" + modFolders);
+        command.add("net.neoforged.devlaunch.Main");
+        command.add("@" + moddev.resolve("serverRunProgramArgs.txt"));
+        ProcessBuilder pb = new ProcessBuilder(command);
         pb.directory(runDir.toFile());
         pb.redirectErrorStream(true);
         Files.createDirectories(runDir.resolve("logs"));
         pb.redirectOutput(ProcessBuilder.Redirect.appendTo(runDir.resolve("logs/server-stdout.log").toFile()));
         serverProcess = pb.start();
-        System.out.println("[ServerProcessManager] Server JVM pid=" + serverProcess.pid());
+        System.out.println("[ServerProcessManager] Server JVM pid=" + serverProcess.pid()
+                + " jvmArgs=" + jvmTuningArgs);
     }
 
     @Override

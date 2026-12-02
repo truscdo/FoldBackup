@@ -29,8 +29,7 @@ public final class SharedServerExtension implements BeforeAllCallback {
         } else if (!handle.isFreshInitialized()) {
             handle.startFresh();
         } else if (!handle.isRunning()) {
-            handle.stopForOfflineWork();
-            handle.startExisting();
+            handle.recoverAndRestart();
         }
         IntegrationTestBase.bindSharedHandle(handle);
     }
@@ -46,6 +45,8 @@ public final class SharedServerExtension implements BeforeAllCallback {
         private WorldEditor world;
         private long lastBackupEpochSecond;
         private boolean freshInitialized;
+        private boolean logsDirty;
+        private int archiveSeq;
 
         public Path projectDir() {
             return projectDir;
@@ -93,6 +94,9 @@ public final class SharedServerExtension implements BeforeAllCallback {
             System.out.println("  project dir: " + projectDir);
             System.out.println("  run dir:     " + runDir);
 
+            if (logsDirty) {
+                archiveServerLogsSafe("before-clean");
+            }
             ServerProcessManager.prepareFreshRunDirectory(runDir);
             startServerAndConnect();
             freshInitialized = true;
@@ -135,9 +139,20 @@ public final class SharedServerExtension implements BeforeAllCallback {
             System.out.println("=== Shared restart complete ===");
         }
 
+        void recoverAndRestart() throws Exception {
+            System.out.println("=== SharedServerExtension Recover & Restart ===");
+            try {
+                stopForOfflineWork();
+            } finally {
+                archiveServerLogsSafe("before-restart");
+            }
+            startExisting();
+        }
+
         private void startServerAndConnect() throws Exception {
             try {
                 serverManager = new ServerProcessManager(runDir, projectDir);
+                logsDirty = true;
                 serverManager.start();
 
                 rcon = connectWithRetry(TestConfig.RCON_HOST, serverManager.getRconPort(), TestConfig.RCON_PASSWORD);
@@ -151,6 +166,8 @@ public final class SharedServerExtension implements BeforeAllCallback {
                     stopForOfflineWork();
                 } catch (Exception cleanupError) {
                     e.addSuppressed(cleanupError);
+                } finally {
+                    archiveServerLogsSafe("startup-failed");
                 }
                 throw e;
             }
@@ -224,22 +241,48 @@ public final class SharedServerExtension implements BeforeAllCallback {
         }
 
         private void archiveServerLogs() throws IOException {
-            Path logsDir = runDir.resolve("logs");
-            if (!Files.isDirectory(logsDir)) {
-                return;
+            if (archiveLogsDirectory(runDir.resolve("logs"), buildArtifactsBaseDir().resolve("shared-server"))) {
+                logsDirty = false;
             }
-            Path destination = Path.of(System.getProperty("foldbackup.buildDir", "build"))
+        }
+
+        private void archiveServerLogsSafe(String reason) {
+            String dirName = "shared-server-" + reason + "-" + (++archiveSeq);
+            try {
+                Path destination = buildArtifactsBaseDir().resolve(dirName);
+                if (archiveLogsDirectory(runDir.resolve("logs"), destination)) {
+                    System.out.println("  Archived server logs (" + reason + ") -> " + destination);
+                    logsDirty = false;
+                }
+            } catch (IOException e) {
+                System.err.println("[SharedServerExtension] Failed to archive logs (" + reason + "): " + e);
+            }
+        }
+
+        private static Path buildArtifactsBaseDir() {
+            return Path.of(System.getProperty("foldbackup.buildDir", "build"))
                     .resolve("reports/integrationTest")
                     .resolve(TestConfig.getMinecraftVersion())
-                    .resolve("artifacts")
-                    .resolve("shared-server");
-            Files.createDirectories(destination);
-            try (var files = Files.list(logsDir)) {
-                for (Path file : files.filter(Files::isRegularFile).toList()) {
-                    Files.copy(file, destination.resolve(file.getFileName()),
-                            StandardCopyOption.REPLACE_EXISTING);
-                }
+                    .resolve("artifacts");
+        }
+
+        static boolean archiveLogsDirectory(Path logsDir, Path destinationDir) throws IOException {
+            if (!Files.isDirectory(logsDir)) {
+                return false;
             }
+            java.util.List<Path> regularFiles;
+            try (var files = Files.list(logsDir)) {
+                regularFiles = files.filter(Files::isRegularFile).toList();
+            }
+            if (regularFiles.isEmpty()) {
+                return false;
+            }
+            Files.createDirectories(destinationDir);
+            for (Path file : regularFiles) {
+                Files.copy(file, destinationDir.resolve(file.getFileName()),
+                        StandardCopyOption.REPLACE_EXISTING);
+            }
+            return true;
         }
     }
 }

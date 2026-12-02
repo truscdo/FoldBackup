@@ -3,6 +3,7 @@ package io.github.truscdo.foldbackup.it;
 import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -35,46 +36,79 @@ public class RconClient implements Closeable {
     }
 
     public void connect() throws IOException {
-        socket = new Socket(host, port);
-        socket.setTcpNoDelay(true);
-        socket.setSoTimeout(10_000);
-        in = new DataInputStream(socket.getInputStream());
-        out = new DataOutputStream(socket.getOutputStream());
+        try {
+            socket = new Socket(host, port);
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(10_000);
+            in = new DataInputStream(socket.getInputStream());
+            out = new DataOutputStream(socket.getOutputStream());
 
-        int loginId = ++requestId;
-        writePacket(loginId, TYPE_LOGIN, password);
-        RconPacket response = readPacket();
-        if (response.id == -1 || response.id != loginId) {
-            throw new IOException("RCON auth failed");
+            int loginId = ++requestId;
+            writePacket(loginId, TYPE_LOGIN, password);
+            RconPacket response = readPacket();
+            if (response.id == -1 || response.id != loginId) {
+                throw new IOException("RCON auth failed");
+            }
+        } catch (IOException | RuntimeException e) {
+            closeQuietly(e);
+            throw e;
         }
     }
 
     public String sendCommand(String command) throws IOException {
+        if (command == null) {
+            throw new IllegalArgumentException("RCON command must not be null");
+        }
         int cmdId = ++requestId;
         writePacket(cmdId, TYPE_COMMAND, command);
         RconPacket response = readPacket();
         if (response.id != cmdId) throw new IOException("Unexpected RCON response id " + response.id + ", expected " + cmdId);
         StringBuilder result = new StringBuilder(response.payload);
-        if (command.equals("/stop") || command.equals("stop")) return result.toString().trim();
+        if (isStopCommand(command)) return result.toString().trim();
 
         // Large snapshot lists span multiple responses. After receiving the first response,
         // send an unknown packet type as a harmless delimiter. Sending both requests up front
         // is unsafe: Minecraft's RCON reader assumes a single request per socket read.
         int endId = ++requestId;
-        writePacket(endId, 0, "");
-        while (true) {
-            RconPacket next = readPacket();
-            if (next.id == endId) break;
-            if (next.id != cmdId) throw new IOException("Unexpected RCON response id " + next.id);
-            result.append(next.payload);
+        try {
+            writePacket(endId, 0, "");
+            while (true) {
+                RconPacket next = readPacket();
+                if (next.id == endId) break;
+                if (next.id != cmdId) throw new IOException("Unexpected RCON response id " + next.id);
+                result.append(next.payload);
+            }
+        } catch (EOFException e) {
+            throw new IOException(
+                    "RCON connection closed while waiting for response delimiter (command=" + command + ")", e);
         }
         return result.toString().trim();
     }
 
+    static boolean isStopCommand(String command) {
+        String normalized = command.trim();
+        return normalized.equalsIgnoreCase("/stop") || normalized.equalsIgnoreCase("stop");
+    }
+
+    private void closeQuietly(Throwable primary) {
+        try {
+            close();
+        } catch (IOException closeError) {
+            primary.addSuppressed(closeError);
+        }
+    }
+
     @Override
     public void close() throws IOException {
-        if (socket != null)
-            socket.close();
+        try {
+            if (socket != null) {
+                socket.close();
+            }
+        } finally {
+            socket = null;
+            in = null;
+            out = null;
+        }
     }
 
     private void writePacket(int id, int type, String payload) throws IOException {
