@@ -1,12 +1,24 @@
 # FoldBackup
 
+English | [简体中文](https://github.com/truscdo/FoldBackup/blob/HEAD/doc/readme/README.zh.md) | [Español](https://github.com/truscdo/FoldBackup/blob/HEAD/doc/readme/README.es.md) | [Português (Brasil)](https://github.com/truscdo/FoldBackup/blob/HEAD/doc/readme/README.pt-br.md) | [Русский](https://github.com/truscdo/FoldBackup/blob/HEAD/doc/readme/README.ru.md)
+
 FoldBackup is a world backup tool for Minecraft NeoForge servers. It supports automatic and manual **snapshot backups**, **archive compression**, **historical chunk previews**, and **chunk rollback**.
 
 Snapshots use a Git-like content deduplication scheme: each backup records only new and changed files. Region files are stored in LRH format. On a Minecraft 1.21.1 NeoForge survival server with more than 80 mods, an archive created at compression level 19 can be as small as one-third of the original world size.
 
 The same JAR can be installed as a NeoForge mod or run as a standalone tool. It provides a command-line interface (CLI) and an interactive menu (TUI), so you can use its features while the server is offline.
 
-- **Environment**: Supported builds for Minecraft `1.21.1` (NeoForge `21.1.1+`, Java `21+`), `1.21.11` (NeoForge `21.11.42+`, Java `21+`), `26.1.2` (NeoForge `26.1.2.71+`, Java `25+`), `26.2` (NeoForge `26.2.0.57+`, Java `25+`), and `26.3` (NeoForge `26.3.0.76+`, Java `25+`); each JAR targets its specific Minecraft version. Standalone CLI / TUI mode runs on Java `21+` and is compatible with most Minecraft versions.
+- **Environment**: Each JAR targets its specific Minecraft version.
+
+  | Minecraft | NeoForge | Java |
+  | --- | --- | --- |
+  | `1.21.1` | `21.1.1+` | `21+` |
+  | `1.21.11` | `21.11.42+` | `21+` |
+  | `26.1.2` | `26.1.2.71+` | `25+` |
+  | `26.2` | `26.2.0.57+` | `25+` |
+  | `26.3` | `26.3.0.76+` | `25+` |
+
+  Standalone CLI / TUI mode runs on Java `21+` and is compatible with most Minecraft versions.
 - **Installation**: Only required on the **server** (or singleplayer client); players connecting to the server do **not** need to install this mod on their clients to use all features (including in-game historical chunk previews)
 
 ---
