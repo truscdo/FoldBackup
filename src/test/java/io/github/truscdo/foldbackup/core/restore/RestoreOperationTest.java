@@ -1,6 +1,7 @@
 package io.github.truscdo.foldbackup.core.restore;
 
 import io.github.truscdo.foldbackup.cli.SnapshotCreation;
+import io.github.truscdo.foldbackup.core.format.AnvilFormat;
 import io.github.truscdo.foldbackup.core.format.AnvilTestSupport;
 import io.github.truscdo.foldbackup.core.format.ChunkData;
 import io.github.truscdo.foldbackup.core.format.Region;
@@ -128,5 +129,31 @@ class RestoreOperationTest {
         assertFalse(Files.exists(output.resolve("cache")), "the emptied subtree is removed");
         assertFalse(Files.exists(output.resolve("data")), "the emptied directory is removed");
         assertTrue(Files.exists(output.resolve("level.dat")), "snapshot content stays");
+    }
+
+    @Test
+    void nonCanonicalAndOutOfRangeRegionFilesAreDeletedAsPlainExtrasWithoutHarmingValidRegion() throws IOException {
+        Path store = store();
+        Path output = temp.resolve("export-oob");
+        export(store, output, false, false);
+
+        Path regionDir = output.resolve("region");
+        Path nonCanonicalMca = Files.writeString(regionDir.resolve("r.00.0.mca"), "non-canonical");
+        Path overflowIntMca = Files.writeString(regionDir.resolve("r.999999999999.0.mca"), "overflow-int");
+        Path overflowMulMca = Files.writeString(
+                regionDir.resolve("r." + (AnvilFormat.MAX_REGION_COORD + 1) + ".0.mca"), "overflow-mul");
+        Path overflowMcc = Files.writeString(regionDir.resolve("c.999999999999.0.mcc"), "overflow-mcc");
+        Path nonCanonicalMcc = Files.writeString(regionDir.resolve("c.00.0.mcc"), "non-canonical-mcc");
+
+        var removed = export(store, output, true, false);
+
+        assertEquals(0, removed.stats().changedRegions(), "valid region must stay untouched");
+        assertEquals(5, removed.stats().deletedFiles());
+        assertTrue(Files.exists(regionDir.resolve("r.0.0.mca")), "r.00.0.mca must never schedule r.0.0.mca for deletion");
+        assertFalse(Files.exists(nonCanonicalMca));
+        assertFalse(Files.exists(overflowIntMca));
+        assertFalse(Files.exists(overflowMulMca));
+        assertFalse(Files.exists(overflowMcc));
+        assertFalse(Files.exists(nonCanonicalMcc));
     }
 }

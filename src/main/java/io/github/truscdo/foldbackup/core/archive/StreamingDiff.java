@@ -43,9 +43,10 @@ final class StreamingDiff implements AutoCloseable {
             StreamIo.checkCancelled();
             var previous = old.remove(entry.getFilename());
             if (!baselineRegionHashes.contains(entry.getContentHash())) {
-                int[] coords = AnvilFormat.parseRegionCoords(Path.of(entry.getFilename()).getFileName().toString());
+                AnvilFormat.RegionCoords coords = AnvilFormat.requireRegionFileName(
+                        Path.of(entry.getFilename()).getFileName().toString());
                 directories.computeIfAbsent(DiffComputer.directoryOf(entry.getFilename()), key -> new ArrayList<>())
-                        .add(new Pair(entry, previous, coords[0], coords[1]));
+                        .add(new Pair(entry, previous, coords.x(), coords.z()));
             }
             progress.done(entry.getFilename());
         }

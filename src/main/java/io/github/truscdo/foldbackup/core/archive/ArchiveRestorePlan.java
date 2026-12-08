@@ -100,7 +100,7 @@ final class ArchiveRestorePlan implements AutoCloseable {
             SourceMetadata metadata = ArchiveObjects.metadata(info.sourceMetadata);
             String dir = DiffComputer.directoryOf(info.filename);
             int slash = info.filename.lastIndexOf('/');
-            int[] coords = AnvilFormat.parseRegionCoords(info.filename.substring(slash + 1));
+            AnvilFormat.RegionCoords coords = AnvilFormat.requireRegionFileName(info.filename.substring(slash + 1));
             Baseline.RegionObject baseObject = base.regionObject(info.contentHash);
             int frameLevel = baseObject == null ? 0 : base.regionLevel(info.contentHash);
             LrhdRestoreData regionDelta = null;
@@ -116,10 +116,10 @@ final class ArchiveRestorePlan implements AutoCloseable {
                 regionDelta = diffs.entries.get(dir);
                 if (diff != null && regionDelta == null && EMPTY_REGION_HASH.equals(info.contentHash)) {
                     // A newly added empty Region has no changed chunk frame; it can be synthesized.
-                } else if (diff == null || regionDelta == null || !hasCoordinate(regionDelta, coords[0], coords[1]))
+                } else if (diff == null || regionDelta == null || !hasCoordinate(regionDelta, coords.x(), coords.z()))
                     throw new IOException("Missing Region object or LRHD data: " + info.filename);
             }
-            regions.add(new Region(info.filename, baseObject, regionDelta, coords[0], coords[1],
+            regions.add(new Region(info.filename, baseObject, regionDelta, coords.x(), coords.z(),
                     info.contentHash, info.sizeUncompressed, frameLevel, metadata));
         }
     }

@@ -20,8 +20,8 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
 
 /**
  * Scans a Minecraft world directory and produces snapshot region/file entries.
@@ -38,8 +38,6 @@ import java.util.regex.Pattern;
 public class RegionProcessor {
 
     private static final LogUtil LOG = LogUtil.getLogger(RegionProcessor.class);
-
-    private static final Pattern REGION_FILE = Pattern.compile("^r\\.-?\\d+\\.-?\\d+\\.mca$");
 
     private final BlobStore blobStore;
     private final int compressionLevel;
@@ -123,7 +121,7 @@ public class RegionProcessor {
         ScanResult result = new ScanResult();
         Map<String, RegionEntry> latestRegions = buildRegionMap(latestSnapshot);
         Map<String, FileEntry> latestFiles = buildFileMap(latestSnapshot);
-        DedupStats stats = new DedupStats(snapshotId);
+        DedupStats stats = new DedupStats(snapshotId, latestSnapshot != null);
         long memory = BackupResourceBudget.memoryBudgetBytes(regionMemoryLimitMB, Runtime.getRuntime().maxMemory(),
                 Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
         var quota = BackupResourceBudget.modRegionQuota(Integer.MAX_VALUE, memory, 0,
@@ -143,54 +141,59 @@ public class RegionProcessor {
             result.unchangedFiles += partial.unchangedFiles;
             result.newBytes += partial.newBytes;
         })) {
+            Deque<DirBuffer> dirStack = new ArrayDeque<>();
             Files.walkFileTree(worldDir, new SimpleFileVisitor<>() {
+                @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    if (dir.equals(worldDir))
-                        return FileVisitResult.CONTINUE;
-                    return backupFilter.skipDirectory(worldDir.relativize(dir)) ? FileVisitResult.SKIP_SUBTREE
-                            : FileVisitResult.CONTINUE;
+                    if (!dir.equals(worldDir) && backupFilter.skipDirectory(worldDir.relativize(dir))) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    dirStack.push(new DirBuffer());
+                    return FileVisitResult.CONTINUE;
                 }
 
+                @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    String name = file.getFileName().toString();
+                    // .mcc 必须在空文件与过滤器检查之前收集，保证与 findMccFilesForRegion / RestoreChecker 语义一致
+                    if (name.endsWith(".mcc")) {
+                        DirBuffer current = dirStack.peek();
+                        if (current != null) {
+                            current.mccFiles.add(file);
+                        }
+                        return FileVisitResult.CONTINUE;
+                    }
                     if (attrs.size() == 0)
                         return FileVisitResult.CONTINUE;
-                    String name = file.getFileName().toString();
                     String relative = worldDir.relativize(file).toString().replace('\\', '/');
-                    if (backupFilter.skipFile(relative) || name.endsWith(".mcc"))
+                    if (backupFilter.skipFile(relative))
                         return FileVisitResult.CONTINUE;
-                    boolean region = REGION_FILE.matcher(name).matches();
-                    emitProgress(progressCallback, progressLock,
-                            region ? new ScanEvent.Region(relative) : new ScanEvent.File(relative));
-                    work.submit(() -> {
-                        ScanResult partial = new ScanResult();
-                        partial.path = relative;
-                        partial.regionTask = region;
-                        boolean succeeded = false;
-                        try {
-                            blobStore.checkBackupWrites();
-                            if (region) {
-                                RegionOutcome outcome = processRegionFile(worldDir, file, relative, latestRegions, stats);
-                                partial.addRegion(outcome.entry());
-                                if (outcome.changed())
-                                    partial.changedRegions++;
-                                else
-                                    partial.unchangedRegions++;
-                                partial.newBytes += outcome.newBytes();
-                            } else {
-                                processExtraFile(file, relative, latestFiles, partial);
-                            }
-                            succeeded = true;
-                        } catch (Exception e) {
-                            partial.addError(relative, e);
-                            stats.errors.increment();
-                            LOG.warn("Failed to process file: " + relative, e);
-                        } finally {
-                            // 直接在 worker 完成时触发进度事件，避免 BoundedWork 队头大文件阻塞后续已完成任务的进度更新与看门狗续期。
-                            emitProgress(progressCallback, progressLock,
-                                    new ScanEvent.Completed(relative, region, !succeeded));
+                    AnvilFormat.RegionCoords coords = AnvilFormat.tryParseRegionFileName(name);
+                    if (coords != null) {
+                        DirBuffer current = dirStack.peek();
+                        if (current != null) {
+                            current.regions.add(new PendingRegion(file, relative, coords));
                         }
-                        return partial;
-                    });
+                        return FileVisitResult.CONTINUE;
+                    }
+                    submitExtraFile(work, file, relative, latestFiles, stats, progressCallback, progressLock);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
+                    DirBuffer buffer = dirStack.poll();
+                    if (exc != null) {
+                        throw exc;
+                    }
+                    if (buffer != null && !buffer.regions.isEmpty()) {
+                        McaHasher.MccDirectoryIndex mccIndex = McaHasher.indexMccDirectoryFiles(buffer.mccFiles);
+                        buffer.regions.sort(Comparator.comparing(PendingRegion::relative));
+                        for (PendingRegion pending : buffer.regions) {
+                            submitRegion(work, worldDir, pending.file(), pending.relative(), pending.coords(),
+                                    mccIndex, latestRegions, stats, progressCallback, progressLock);
+                        }
+                    }
                     return FileVisitResult.CONTINUE;
                 }
             });
@@ -202,6 +205,73 @@ public class RegionProcessor {
             stats.log();
         }
     }
+
+    private void submitRegion(BoundedWork<ScanResult> work, Path worldDir, Path file, String relative,
+            AnvilFormat.RegionCoords coords, McaHasher.MccDirectoryIndex mccIndex,
+            Map<String, RegionEntry> latestRegions, DedupStats stats, Consumer<ScanEvent> progressCallback,
+            Object progressLock) throws IOException {
+        emitProgress(progressCallback, progressLock, new ScanEvent.Region(relative));
+        work.submit(() -> {
+            ScanResult partial = new ScanResult();
+            partial.path = relative;
+            partial.regionTask = true;
+            boolean succeeded = false;
+            try {
+                blobStore.checkBackupWrites();
+                RegionOutcome outcome = processRegionFile(worldDir, file, relative, coords, mccIndex, latestRegions, stats);
+                partial.addRegion(outcome.entry());
+                if (outcome.changed())
+                    partial.changedRegions++;
+                else
+                    partial.unchangedRegions++;
+                partial.newBytes += outcome.newBytes();
+                succeeded = true;
+            } catch (Exception e) {
+                partial.addError(relative, e);
+                stats.errors.increment();
+                LOG.warn("Failed to process file: " + relative, e);
+            } finally {
+                // 直接在 worker 完成时触发进度事件，避免 BoundedWork 队头大文件阻塞后续已完成任务的进度更新与看门狗续期。
+                emitProgress(progressCallback, progressLock,
+                        new ScanEvent.Completed(relative, true, !succeeded));
+            }
+            return partial;
+        });
+    }
+
+    private void submitExtraFile(BoundedWork<ScanResult> work, Path file, String relative,
+            Map<String, FileEntry> latestFiles, DedupStats stats, Consumer<ScanEvent> progressCallback,
+            Object progressLock) throws IOException {
+        emitProgress(progressCallback, progressLock, new ScanEvent.File(relative));
+        work.submit(() -> {
+            ScanResult partial = new ScanResult();
+            partial.path = relative;
+            partial.regionTask = false;
+            boolean succeeded = false;
+            try {
+                blobStore.checkBackupWrites();
+                processExtraFile(file, relative, latestFiles, partial, stats);
+                succeeded = true;
+            } catch (Exception e) {
+                partial.addError(relative, e);
+                stats.errors.increment();
+                LOG.warn("Failed to process file: " + relative, e);
+            } finally {
+                emitProgress(progressCallback, progressLock,
+                        new ScanEvent.Completed(relative, false, !succeeded));
+            }
+            return partial;
+        });
+    }
+
+    private record PendingRegion(Path file, String relative, AnvilFormat.RegionCoords coords) {}
+
+    private static final class DirBuffer {
+        final List<PendingRegion> regions = new ArrayList<>();
+        final List<Path> mccFiles = new ArrayList<>();
+    }
+
+    private record MetadataSample(SourceMetadata metadata, boolean tainted) {}
 
     private static void emitProgress(Consumer<ScanEvent> callback, Object lock, ScanEvent event) {
         if (callback == null)
@@ -224,11 +294,14 @@ public class RegionProcessor {
     // ──────────────────────────────────────────────
 
     private RegionOutcome processRegionFile(Path worldDir, Path mcaPath, String relPath,
+            AnvilFormat.RegionCoords coords, McaHasher.MccDirectoryIndex mccIndex,
             Map<String, RegionEntry> latestRegions, DedupStats stats) throws IOException {
-        SourceMetadata before = regionSourceMetadata(worldDir, mcaPath);
+        List<Path> indexedMccs = mccIndex.forRegion(coords.x(), coords.z());
+        MetadataSample beforeSample = regionSourceMetadata(worldDir, mcaPath, indexedMccs);
+        SourceMetadata before = beforeSample.metadata();
         RegionEntry previous = latestRegions.get(relPath);
         // 保存已暂停且并发修改由后续 hash 后的 changedDuringRead（afterCheck）兜底，无需二次重读复核
-        if (previous != null && !previous.getSourceMetadata().isEmpty()
+        if (!beforeSample.tainted() && previous != null && !previous.getSourceMetadata().isEmpty()
                 && previous.getSourceMetadata().equals(before)
                 && blobStore.existsPath(previous.getBlobPath())) {
             stats.metadataHits.increment();
@@ -236,15 +309,33 @@ public class RegionProcessor {
                     previous.getSizeCompressed(), previous.getSizeUncompressed(), before), false, 0);
         }
         long sourceBytes = metadataSize(before);
+        AtomicBoolean unexpectedMcc = new AtomicBoolean(false);
+        Consumer<Path> mccObserver = externalPath -> {
+            Path externalFileName = externalPath.getFileName();
+            if (externalFileName == null) {
+                unexpectedMcc.set(true);
+                return;
+            }
+            String externalName = externalFileName.toString();
+            for (Path known : indexedMccs) {
+                Path knownName = known.getFileName();
+                if (knownName != null && knownName.toString().equals(externalName)) {
+                    return;
+                }
+            }
+            unexpectedMcc.set(true);
+        };
         long start = System.nanoTime();
-        RegionStream.Summary checked = RegionStream.inspect(McaStream.source(mcaPath));
+        RegionStream.Summary checked = RegionStream.inspect(McaStream.source(mcaPath, mccObserver));
         long hashMs = (System.nanoTime() - start) / 1_000_000;
         String checkedHash = HashUtil.bytesToHex(checked.hash());
         String existing = findBlobByContentHash(EntryMetadata.Type.REGION, checkedHash);
         stats.checks.increment();
         stats.hashMs.add(hashMs);
-        SourceMetadata afterCheck = regionSourceMetadata(worldDir, mcaPath);
-        boolean changedDuringRead = !before.equals(afterCheck);
+        MetadataSample afterCheckSample = regionSourceMetadata(worldDir, mcaPath, indexedMccs);
+        SourceMetadata afterCheck = afterCheckSample.metadata();
+        boolean changedDuringRead = beforeSample.tainted() || afterCheckSample.tainted()
+                || unexpectedMcc.get() || !before.equals(afterCheck);
         if (existing != null) {
             stats.hits.increment();
             if (changedDuringRead)
@@ -255,13 +346,14 @@ public class RegionProcessor {
         stats.misses.increment();
         start = System.nanoTime();
         try (var session = blobStore.newWriteSession()) {
-            RegionStream.Summary actual = LrhFormat.write(session.channel(), McaStream.source(mcaPath),
+            RegionStream.Summary actual = LrhFormat.write(session.channel(), McaStream.source(mcaPath, mccObserver),
                     compressionLevel);
-            boolean changed = !checked.same(actual) || changedDuringRead;
+            boolean changed = !checked.same(actual) || changedDuringRead || unexpectedMcc.get();
             SourceMetadata afterWrite = SourceMetadata.empty();
             try {
-                afterWrite = regionSourceMetadata(worldDir, mcaPath);
-                changed |= !afterCheck.equals(afterWrite);
+                MetadataSample afterWriteSample = regionSourceMetadata(worldDir, mcaPath, indexedMccs);
+                afterWrite = afterWriteSample.metadata();
+                changed |= afterWriteSample.tainted() || !afterCheck.equals(afterWrite);
             } catch (IOException e) {
                 changed = true;
                 LOG.warn("Unable to recheck source metadata: " + quote(relPath), e);
@@ -273,20 +365,28 @@ public class RegionProcessor {
             long writeMs = (System.nanoTime() - start) / 1_000_000;
             stats.writeMs.add(writeMs);
             return RegionOutcome.success(new RegionEntry(relPath, actualHash, commit.path(),
-                    commit.size(), sourceBytes, changed ? SourceMetadata.empty() : afterWrite), true, commit.created() ? commit.size() : 0);
+                    commit.size(), sourceBytes, changed ? SourceMetadata.empty() : afterWrite), true,
+                    commit.created() ? commit.size() : 0);
         }
     }
 
-    private static SourceMetadata regionSourceMetadata(Path worldDir, Path path) throws IOException {
-        List<SourceMetadata.SourceFile> files = new ArrayList<>();
+    private static MetadataSample regionSourceMetadata(Path worldDir, Path path, List<Path> indexedMccs)
+            throws IOException {
+        List<SourceMetadata.SourceFile> files = new ArrayList<>(1 + indexedMccs.size());
         Path relativeMca = worldDir.relativize(path);
         files.add(SourceMetadata.SourceFile.of(relativeMca.toString().replace('\\', '/'),
                 Files.readAttributes(path, BasicFileAttributes.class)));
-        int[] coords = AnvilFormat.parseRegionCoords(path.getFileName().toString());
-        for (Path mcc : McaHasher.findMccFilesForRegion(path.getParent(), coords[0], coords[1]))
-            files.add(SourceMetadata.SourceFile.of(worldDir.relativize(mcc).toString().replace('\\', '/'),
-                    Files.readAttributes(mcc, BasicFileAttributes.class)));
-        return new SourceMetadata(files);
+        boolean tainted = false;
+        for (Path mcc : indexedMccs) {
+            try {
+                files.add(SourceMetadata.SourceFile.of(worldDir.relativize(mcc).toString().replace('\\', '/'),
+                        Files.readAttributes(mcc, BasicFileAttributes.class)));
+            } catch (NoSuchFileException e) {
+                // 索引构建后至 worker 采集前该 .mcc 已被删除：忽略并标记为脏，跳过快路径且不缓存元数据
+                tainted = true;
+            }
+        }
+        return new MetadataSample(new SourceMetadata(files), tainted);
     }
 
     private static long metadataSize(SourceMetadata metadata) {
@@ -299,13 +399,14 @@ public class RegionProcessor {
 
     private void processExtraFile(Path file, String relPath,
             Map<String, FileEntry> latestFiles,
-            ScanResult result) throws IOException {
+            ScanResult result, DedupStats stats) throws IOException {
         SourceMetadata before = SourceMetadata.of(relPath, Files.readAttributes(file, BasicFileAttributes.class));
         FileEntry previous = latestFiles.get(relPath);
         // 并发修改竞态由后续 hash 后的 changedDuringRead（afterHash）兜底，无需二次 readAttributes 复核
         if (previous != null && !previous.getSourceMetadata().isEmpty()
                 && previous.getSourceMetadata().equals(before)
                 && blobStore.existsPath(previous.getBlobPath())) {
+            stats.fileMetadataHits.increment();
             result.addFile(new FileEntry(
                     relPath, previous.getSourceHash(), previous.getBlobPath(),
                     previous.getSizeCompressed(), previous.getSizeUncompressed(), before));
@@ -314,12 +415,14 @@ public class RegionProcessor {
         }
 
         var inspected = inspectExtraFile(file);
+        stats.fileChecks.increment();
         String hash = inspected.hash();
         SourceMetadata afterHash = SourceMetadata.of(relPath, Files.readAttributes(file, BasicFileAttributes.class));
         long size = inspected.length();
         boolean changedDuringRead = !before.equals(afterHash) || size != afterHash.files().get(0).size();
 
         if (blobStore.exists(hash, "zst")) {
+            stats.fileHits.increment();
             long compressedSize = blobStore.size(blobStore.getRelativePath(hash, "zst"));
             result.addFile(new FileEntry(
                     relPath, hash, blobStore.getRelativePath(hash, "zst"),
@@ -330,6 +433,7 @@ public class RegionProcessor {
             return;
         }
 
+        stats.fileMisses.increment();
         try (var session = blobStore.newWriteSession(); var input = Files.newInputStream(file)) {
             var actual = ZstdStream.write(input, session.output(), compressionLevel);
             SourceMetadata afterWrite = SourceMetadata.of(relPath, Files.readAttributes(file, BasicFileAttributes.class));
@@ -388,6 +492,7 @@ public class RegionProcessor {
 
     private static final class DedupStats {
         final String snapshot;
+        final boolean hasBaseline;
         final long start = System.nanoTime();
         final java.util.concurrent.atomic.LongAdder metadataHits = new java.util.concurrent.atomic.LongAdder();
         final java.util.concurrent.atomic.LongAdder checks = new java.util.concurrent.atomic.LongAdder();
@@ -396,19 +501,26 @@ public class RegionProcessor {
         final java.util.concurrent.atomic.LongAdder errors = new java.util.concurrent.atomic.LongAdder();
         final java.util.concurrent.atomic.LongAdder hashMs = new java.util.concurrent.atomic.LongAdder();
         final java.util.concurrent.atomic.LongAdder writeMs = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder fileMetadataHits = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder fileChecks = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder fileHits = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder fileMisses = new java.util.concurrent.atomic.LongAdder();
 
-        DedupStats(String snapshot) {
+        DedupStats(String snapshot, boolean hasBaseline) {
             this.snapshot = snapshot;
+            this.hasBaseline = hasBaseline;
         }
 
         void log() {
-            if (LOG.isDebugEnabled())
-                LOG.debug(
-                        "backup_dedup_summary snapshot={} metadata_hits={} content_checks={} content_hits={} content_misses={} errors={} content_hash_ms_total={} write_ms_total={} elapsed_ms={} content_hit_rate={}",
-                        snapshot, metadataHits.sum(), checks.sum(), hits.sum(), misses.sum(), errors.sum(), hashMs.sum(),
-                        writeMs.sum(),
-                        (System.nanoTime() - start) / 1_000_000,
-                        checks.sum() == 0 ? "n/a" : Double.toString((double) hits.sum() / checks.sum()));
+            long regionChecks = checks.sum();
+            long extraChecks = fileChecks.sum();
+            LOG.info(
+                    "backup_dedup_summary snapshot={} has_baseline={} metadata_hits={} content_checks={} content_hits={} content_misses={} errors={} content_hash_ms_total={} write_ms_total={} file_metadata_hits={} file_checks={} file_hits={} file_misses={} file_hit_rate={} elapsed_ms={} content_hit_rate={}",
+                    snapshot, hasBaseline, metadataHits.sum(), regionChecks, hits.sum(), misses.sum(), errors.sum(),
+                    hashMs.sum(), writeMs.sum(), fileMetadataHits.sum(), extraChecks, fileHits.sum(), fileMisses.sum(),
+                    extraChecks == 0 ? "n/a" : Double.toString((double) fileHits.sum() / extraChecks),
+                    (System.nanoTime() - start) / 1_000_000,
+                    regionChecks == 0 ? "n/a" : Double.toString((double) hits.sum() / regionChecks));
         }
     }
     // ──────────────────────────────────────────────

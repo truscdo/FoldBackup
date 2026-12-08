@@ -3,6 +3,7 @@ package io.github.truscdo.foldbackup.core.restore;
 import io.github.truscdo.foldbackup.core.HashUtil;
 import io.github.truscdo.foldbackup.core.ProgressListener;
 import io.github.truscdo.foldbackup.core.ProgressTracker;
+import io.github.truscdo.foldbackup.core.format.AnvilFormat;
 import io.github.truscdo.foldbackup.core.format.McaHasher;
 import io.github.truscdo.foldbackup.core.format.McaStream;
 import io.github.truscdo.foldbackup.core.format.RegionStream;
@@ -25,8 +26,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Compares the target directory with the restore list.
@@ -36,8 +35,6 @@ import java.util.regex.Pattern;
  * can replace them. Nothing here writes, creates directories or touches the world lock.
  */
 public final class RestoreChecker {
-    private static final Pattern CHUNK_FILE = Pattern.compile("^c\\.(-?\\d+)\\.(-?\\d+)\\.mcc$");
-    private static final Pattern REGION_FILE = Pattern.compile("^r\\.(-?\\d+)\\.(-?\\d+)\\.mca$");
     private static final String SESSION_LOCK = "session.lock";
 
     private RestoreChecker() {
@@ -65,11 +62,13 @@ public final class RestoreChecker {
             }
         }
 
+        Map<Path, McaHasher.MccDirectoryIndex> mccByDir = McaHasher.indexMccFiles(targetFiles);
+
         progress.stage("Checking", entries.size());
         if (!entries.isEmpty()) {
             progress.current(entries.getFirst().path());
         }
-        boolean[] write = compareAll(root, entries, threads, progress);
+        boolean[] write = compareAll(root, entries, mccByDir, threads, progress);
 
         List<RestoreEntry> regions = new ArrayList<>();
         List<RestoreEntry> files = new ArrayList<>();
@@ -88,7 +87,7 @@ public final class RestoreChecker {
         }
 
         SortedSet<String> deletions = new TreeSet<>();
-        classifyDeletions(root, targetFiles, index, deletions);
+        classifyDeletions(root, targetFiles, index, mccByDir, deletions);
         List<String> emptied = emptiedDirectories(root, targetFiles, targetDirectories, otherEntries, deletions);
         return new RestorePlan(regions, files, skippedRegions, skippedFiles, deletions, emptied);
     }
@@ -107,8 +106,8 @@ public final class RestoreChecker {
         return index;
     }
 
-    private static boolean[] compareAll(Path root, List<RestoreEntry> entries, int threads,
-            ProgressTracker progress) {
+    private static boolean[] compareAll(Path root, List<RestoreEntry> entries,
+            Map<Path, McaHasher.MccDirectoryIndex> mccByDir, int threads, ProgressTracker progress) {
         boolean[] write = new boolean[entries.size()];
         int workers = threads > 0 ? threads : Runtime.getRuntime().availableProcessors();
         ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, workers));
@@ -122,7 +121,7 @@ public final class RestoreChecker {
                 }
                 results.add(pool.submit(() -> {
                     try {
-                        return needsWrite(root, entry, file);
+                        return needsWrite(root, entry, file, mccByDir);
                     } finally {
                         // Report as soon as the entry is decided, not after the whole batch.
                         synchronized (progress) {
@@ -159,9 +158,10 @@ public final class RestoreChecker {
         return write;
     }
 
-    private static boolean needsWrite(Path root, RestoreEntry entry, Path file) {
+    private static boolean needsWrite(Path root, RestoreEntry entry, Path file,
+            Map<Path, McaHasher.MccDirectoryIndex> mccByDir) {
         try {
-            if (metadataMatches(root, entry)) return false;
+            if (metadataMatches(root, entry, mccByDir)) return false;
             String actual = entry.isRegion() ? regionHash(file) : McaHasher.inspectFile(file).hash();
             return !entry.contentHash().equals(actual);
         } catch (IOException e) {
@@ -171,10 +171,11 @@ public final class RestoreChecker {
     }
 
     /** Fast path: size and modification time of every file in the unit still match the record. */
-    private static boolean metadataMatches(Path root, RestoreEntry entry) throws IOException {
+    private static boolean metadataMatches(Path root, RestoreEntry entry,
+            Map<Path, McaHasher.MccDirectoryIndex> mccByDir) throws IOException {
         SourceMetadata recorded = entry.sourceMetadata();
         if (recorded.isEmpty()) return false;
-        List<SourceMetadata.SourceFile> current = currentMetadata(root, entry);
+        List<SourceMetadata.SourceFile> current = currentMetadata(root, entry, mccByDir);
         if (current.size() != recorded.files().size()) return false;
         Map<String, SourceMetadata.SourceFile> byPath = new HashMap<>();
         for (SourceMetadata.SourceFile file : current) byPath.put(file.relativePath(), file);
@@ -186,14 +187,14 @@ public final class RestoreChecker {
         return true;
     }
 
-    private static List<SourceMetadata.SourceFile> currentMetadata(Path root, RestoreEntry entry)
-            throws IOException {
+    private static List<SourceMetadata.SourceFile> currentMetadata(Path root, RestoreEntry entry,
+            Map<Path, McaHasher.MccDirectoryIndex> mccByDir) throws IOException {
         Path file = root.resolve(entry.path());
         if (!entry.isRegion())
             return List.of(SourceMetadata.SourceFile.of(entry.path(), attributes(file)));
         List<SourceMetadata.SourceFile> files = new ArrayList<>();
         files.add(SourceMetadata.SourceFile.of(entry.path(), attributes(file)));
-        for (Path mcc : McaHasher.findMccFilesForRegion(file.getParent(), entry.regionX(), entry.regionZ()))
+        for (Path mcc : indexedMccFiles(mccByDir, file.getParent(), entry.regionX(), entry.regionZ()))
             files.add(SourceMetadata.SourceFile.of(relative(root, mcc), attributes(mcc)));
         return files;
     }
@@ -207,26 +208,24 @@ public final class RestoreChecker {
     }
 
     private static void classifyDeletions(Path root, List<Path> targetFiles, Map<String, RestoreEntry> index,
-            SortedSet<String> deletions) throws IOException {
+            Map<Path, McaHasher.MccDirectoryIndex> mccByDir, SortedSet<String> deletions) {
         for (Path file : targetFiles) {
             String name = file.getFileName().toString();
             if (SESSION_LOCK.equals(name)) continue;
             String path = relative(root, file);
             if (index.containsKey(path.toLowerCase(Locale.ROOT))) continue;
 
-            Matcher region = REGION_FILE.matcher(name);
-            if (region.matches()) {
-                addRegionUnit(file.getParent(), Integer.parseInt(region.group(1)), Integer.parseInt(region.group(2)),
-                        root, deletions);
+            AnvilFormat.RegionCoords region = AnvilFormat.tryParseRegionFileName(name);
+            if (region != null) {
+                addRegionUnit(file.getParent(), region.x(), region.z(), root, mccByDir, deletions);
                 continue;
             }
-            Matcher chunk = CHUNK_FILE.matcher(name);
-            if (chunk.matches()) {
-                int regionX = Math.floorDiv(Integer.parseInt(chunk.group(1)), 32);
-                int regionZ = Math.floorDiv(Integer.parseInt(chunk.group(2)), 32);
-                Path unit = unitPath(file.getParent(), regionX, regionZ);
+            AnvilFormat.ChunkCoords chunk = AnvilFormat.tryParseChunkFileName(name);
+            if (chunk != null) {
+                AnvilFormat.RegionCoords owner = chunk.region();
+                Path unit = unitPath(file.getParent(), owner.x(), owner.z());
                 if (!index.containsKey(relative(root, unit).toLowerCase(Locale.ROOT)))
-                    addRegionUnit(file.getParent(), regionX, regionZ, root, deletions);
+                    addRegionUnit(file.getParent(), owner.x(), owner.z(), root, mccByDir, deletions);
                 continue;
             }
             deletions.add(path);
@@ -234,14 +233,20 @@ public final class RestoreChecker {
     }
 
     private static void addRegionUnit(Path directory, int regionX, int regionZ, Path root,
-            SortedSet<String> deletions) throws IOException {
+            Map<Path, McaHasher.MccDirectoryIndex> mccByDir, SortedSet<String> deletions) {
         deletions.add(relative(root, unitPath(directory, regionX, regionZ)));
-        for (Path mcc : McaHasher.findMccFilesForRegion(directory, regionX, regionZ))
+        for (Path mcc : indexedMccFiles(mccByDir, directory, regionX, regionZ))
             deletions.add(relative(root, mcc));
     }
 
+    private static List<Path> indexedMccFiles(Map<Path, McaHasher.MccDirectoryIndex> mccByDir, Path directory,
+            int regionX, int regionZ) {
+        Path key = directory != null ? directory.normalize() : null;
+        return mccByDir.getOrDefault(key, McaHasher.MccDirectoryIndex.EMPTY).forRegion(regionX, regionZ);
+    }
+
     private static Path unitPath(Path directory, int regionX, int regionZ) {
-        return directory.resolve("r." + regionX + "." + regionZ + ".mca");
+        return directory.resolve(AnvilFormat.regionFileName(regionX, regionZ));
     }
 
     private static String relative(Path root, Path file) {

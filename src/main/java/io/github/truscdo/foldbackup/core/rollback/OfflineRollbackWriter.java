@@ -3,6 +3,7 @@ package io.github.truscdo.foldbackup.core.rollback;
 import io.github.truscdo.foldbackup.core.FileIo;
 import io.github.truscdo.foldbackup.core.WorldPaths;
 import io.github.truscdo.foldbackup.core.WorldSaveLock;
+import io.github.truscdo.foldbackup.core.format.AnvilFormat;
 import io.github.truscdo.foldbackup.core.format.ChunkCoordinates;
 import io.github.truscdo.foldbackup.core.format.EntityRegionCodec;
 import io.github.truscdo.foldbackup.core.format.McaHasher;
@@ -49,7 +50,7 @@ final class OfflineRollbackWriter implements AutoCloseable {
                 Path path = iterator.next();
                 boolean sameFile = path.toAbsolutePath().normalize().equals(normalizedTarget);
                 if (!sameFile && incoming.isEmpty()) continue;
-                int[] coords = io.github.truscdo.foldbackup.core.format.AnvilFormat.parseRegionCoords(path.getFileName().toString());
+                AnvilFormat.RegionCoords coords = AnvilFormat.requireRegionFileName(path.getFileName().toString());
                 ByteArrayOutputStream chunkBytes = new ByteArrayOutputStream();
                 int[] activeIndex = {-1};
                 boolean[] capture = {false};
@@ -77,8 +78,8 @@ final class OfflineRollbackWriter implements AutoCloseable {
                             targetChunk[0] = raw;
                             return;
                         }
-                        int chunkX = ChunkCoordinates.chunkX(coords[0], activeIndex[0]);
-                        int chunkZ = ChunkCoordinates.chunkZ(coords[1], activeIndex[0]);
+                        int chunkX = ChunkCoordinates.chunkX(coords.x(), activeIndex[0]);
+                        int chunkZ = ChunkCoordinates.chunkZ(coords.z(), activeIndex[0]);
                         var other = EntityRegionCodec.read(raw, chunkX, chunkZ);
                         for (UUID id : EntityRegionCodec.uuids(other)) {
                             if (incoming.contains(id)) {
@@ -204,7 +205,8 @@ final class OfflineRollbackWriter implements AutoCloseable {
     }
 
     private boolean isEntityRegion(Path path) {
-        if (!Files.isRegularFile(path) || !path.getFileName().toString().matches("r\\.-?\\d+\\.-?\\d+\\.mca")
+        if (!Files.isRegularFile(path)
+                || AnvilFormat.tryParseRegionFileName(path.getFileName().toString()) == null
                 || !path.getParent().getFileName().toString().equals("entities")) return false;
         Path relative = worldRoot.relativize(path);
         int count = relative.getNameCount();

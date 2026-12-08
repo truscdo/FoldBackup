@@ -32,13 +32,8 @@ public final class SnapshotRestoreSource implements RestoreSource {
             for (RegionEntry region : snapshot.getRegions()) {
                 String path = RestorePaths.validate(region.getFilename());
                 String name = path.substring(path.lastIndexOf('/') + 1);
-                int[] coords;
-                try {
-                    coords = AnvilFormat.parseRegionCoords(name);
-                } catch (NumberFormatException e) {
-                    throw new IOException("Invalid region coordinates: " + path, e);
-                }
-                all.add(RestoreEntry.region(path, coords[0], coords[1], region.getContentHash(),
+                AnvilFormat.RegionCoords coords = AnvilFormat.requireRegionFileName(name);
+                all.add(RestoreEntry.region(path, coords.x(), coords.z(), region.getContentHash(),
                         region.getSizeUncompressed(), region.getSourceMetadata()));
                 blobPaths.put(path, region.getBlobPath());
             }

@@ -16,6 +16,8 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -47,9 +49,19 @@ public final class RestoreWriter {
 
         progress.stage("Restoring regions", plan.regions().size());
         if (!plan.regions().isEmpty()) {
+            Map<Path, McaHasher.MccDirectoryIndex> mccByDir = new HashMap<>();
+            for (RestoreEntry entry : plan.regions()) {
+                Path parent = root.resolve(entry.path()).getParent();
+                if (parent != null) {
+                    Path normalized = parent.normalize();
+                    if (!mccByDir.containsKey(normalized)) {
+                        mccByDir.put(normalized, McaHasher.indexMccDirectory(normalized));
+                    }
+                }
+            }
             progress.current(plan.regions().getFirst().path());
             source.readRegions(plan.regions(), (entry, region) -> {
-                writeRegion(root, entry, region, compressionLevel);
+                writeRegion(root, entry, region, compressionLevel, mccByDir);
                 synchronized (progress) {
                     progress.done(entry.path());
                 }
@@ -77,8 +89,8 @@ public final class RestoreWriter {
         }
     }
 
-    private static void writeRegion(Path root, RestoreEntry entry, RegionStream.Source source, int compressionLevel)
-            throws IOException {
+    private static void writeRegion(Path root, RestoreEntry entry, RegionStream.Source source, int compressionLevel,
+            Map<Path, McaHasher.MccDirectoryIndex> mccByDir) throws IOException {
         Path destination = root.resolve(entry.path());
         Path directory = destination.getParent();
         Files.createDirectories(directory);
@@ -91,7 +103,9 @@ public final class RestoreWriter {
             FileIo.moveReplacing(staged, destination);
             Set<String> produced = listMcc(staging);
             for (String name : produced) FileIo.moveReplacing(staging.resolve(name), directory.resolve(name));
-            for (Path mcc : McaHasher.findMccFilesForRegion(directory, entry.regionX(), entry.regionZ())) {
+            McaHasher.MccDirectoryIndex mccIndex = mccByDir.getOrDefault(directory.normalize(),
+                    McaHasher.MccDirectoryIndex.EMPTY);
+            for (Path mcc : mccIndex.forRegion(entry.regionX(), entry.regionZ())) {
                 if (!produced.contains(mcc.getFileName().toString())) Files.deleteIfExists(mcc);
             }
         } finally {

@@ -129,15 +129,20 @@ class StreamingBackupTest {
         var snapshot = new SnapshotManifest("S-20260912_100000", 1, "world");
         first.populateManifest(snapshot);
         store.saveSnapshot(snapshot);
+
         var metadataHit = processor.scanWorld(world, snapshot);
         assertEquals(2, sessions.get());
         assertEquals(0, metadataHit.getNewBytes());
         assertEquals(1, metadataHit.getUnchangedRegions());
         assertEquals(1, metadataHit.getUnchangedFiles());
-        io.github.truscdo.foldbackup.core.format.AnvilTestSupport.writeRegionAnvil(mca, region((byte) 1), 0);
+        Region sameContentNewTime = new Region(0, 0, 5000L);
+        sameContentNewTime.setChunk(0, new ChunkData(new byte[] { 1 }, 0, 0));
+        sameContentNewTime.setTimestamp(0, 42);
+        io.github.truscdo.foldbackup.core.format.AnvilTestSupport.writeRegionAnvil(mca, sameContentNewTime, 0);
         var contentHit = processor.scanWorld(world, snapshot);
         assertEquals(2, sessions.get());
         assertEquals(0, contentHit.getNewBytes());
+        assertEquals(1, contentHit.getChangedRegions());
         assertEquals(first.getRegions().getFirst().getBlobPath(), contentHit.getRegions().getFirst().getBlobPath());
     }
 }
