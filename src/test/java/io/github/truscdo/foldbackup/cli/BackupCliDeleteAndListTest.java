@@ -20,13 +20,20 @@ class BackupCliDeleteAndListTest {
     @TempDir
     Path root;
 
+    private static String canonicalHash(String key) {
+        return io.github.truscdo.foldbackup.core.HashUtil.xxHash128Hex(
+                key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     private static SnapshotManifest snapshot(String id, long epoch, Map<String, Long> sizes, String... blobPaths) {
         SnapshotManifest manifest = new SnapshotManifest(id, epoch, "world");
         long total = 0L;
         for (int i = 0; i < blobPaths.length; i++) {
             String path = blobPaths[i];
             long size = sizes.get(path);
-            manifest.addExtraFile(new FileEntry("f" + i + "-" + path, "h-" + path, path, size, size * 2));
+            String hash = canonicalHash(path);
+            String canonicalPath = "blobs/" + hash.substring(0, 2) + "/" + hash + ".zst";
+            manifest.addExtraFile(new FileEntry("f" + i + "-" + path, hash, canonicalPath, size, size * 2));
             total += size;
         }
         manifest.getSummary().setExtraFilesTotal(blobPaths.length);

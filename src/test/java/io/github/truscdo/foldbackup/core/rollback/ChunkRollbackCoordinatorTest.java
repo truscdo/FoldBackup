@@ -64,6 +64,7 @@ class ChunkRollbackCoordinatorTest {
         var root = createTempBackupRoot();
         // 创建带区域条目的快照
         var sm = new SnapshotStore(root);
+        sm.ensureInitialized();
         var bs = new BlobStore(root, 6);
         var coordinator = new ChunkRollbackCoordinator(sm, bs, 6);
 
@@ -77,6 +78,7 @@ class ChunkRollbackCoordinatorTest {
     void rollbackChunk_resolvedEmptyChunk_returnsFailure() throws IOException {
         var root = createTempBackupRoot();
         var sm = new SnapshotStore(root);
+        sm.ensureInitialized();
         var bs = new BlobStore(root, 6);
         var coordinator = new ChunkRollbackCoordinator(sm, bs, 6);
         var manifest = new SnapshotManifest("S-20260908_120000", 1000L, "world");
@@ -98,6 +100,7 @@ class ChunkRollbackCoordinatorTest {
         AnvilTestSupport.writeRegionAnvil(regionDir.resolve("r.0.0.mca"), v1, 6);
 
         var sm = new SnapshotStore(root);
+        sm.ensureInitialized();
         var bs = new BlobStore(root, 6);
         var scan = new RegionProcessor(bs, 6, new MetadataIndex()).scanWorld(world, null);
         var manifest = new SnapshotManifest("S-20260908_120000", 1000L, "world");

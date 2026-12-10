@@ -1,7 +1,8 @@
 package io.github.truscdo.foldbackup.core;
 
+import io.github.truscdo.foldbackup.core.store.MetadataIndex;
+import io.github.truscdo.foldbackup.core.store.SnapshotHeader;
 import io.github.truscdo.foldbackup.core.store.SnapshotStore;
-import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 import io.github.truscdo.foldbackup.core.store.SnapshotReclamationEstimator;
 
 import java.util.ArrayList;
@@ -97,39 +98,39 @@ public class BackupExporter {
     }
 
     /**
-     * 基于内存索引与 {@code index.db} 体积一次性计算全部快照的空间指标与仓库级摘要（不扫描 {@code blobs/}）。
+     * 基于内存热核索引与 {@code index.db} 体积一次性计算全部快照的空间指标与仓库级摘要（不扫描 {@code blobs/}，不读冷帧）。
      */
     public SnapshotListView listSnapshotsWithSummary() {
-        List<SnapshotManifest> all = snapshotManager.loadAllSnapshots();
+        MetadataIndex index = snapshotManager.getIndex();
         long indexBytes = snapshotManager.indexFileSizeBytes();
         SnapshotReclamationEstimator.RepositorySpaceAnalysis analysis =
-                SnapshotReclamationEstimator.analyze(all, indexBytes);
-        return new SnapshotListView(toSnapshotInfo(all, analysis), analysis.summary());
+                SnapshotReclamationEstimator.analyze(index, indexBytes);
+        return new SnapshotListView(toSnapshotInfo(index.getSnapshotHeaders(), analysis), analysis.summary());
     }
 
     /**
-     * 预估删除指定快照子集可释放的空间（基于全库存活快照账本）。
+     * 预估删除指定快照子集可释放的空间（基于全库存活快照热核账本）。
      */
     public SnapshotReclamationEstimator.SubsetDeletionEstimate estimateDeletion(Collection<Long> targetEpochs) {
         return SnapshotReclamationEstimator.estimateSubsetDeletion(
-                snapshotManager.loadAllSnapshots(), targetEpochs, snapshotManager.indexFileSizeBytes());
+                snapshotManager.getIndex(), targetEpochs, snapshotManager.indexFileSizeBytes());
     }
 
-    private List<SnapshotInfo> toSnapshotInfo(List<SnapshotManifest> snapshots,
+    private List<SnapshotInfo> toSnapshotInfo(List<SnapshotHeader> snapshots,
                                                SnapshotReclamationEstimator.RepositorySpaceAnalysis analysis) {
         List<SnapshotInfo> result = new ArrayList<>(snapshots.size());
-        for (SnapshotManifest sn : snapshots) {
-            String date = FormatUtil.formatEpoch(sn.getEpochSeconds());
-            SnapshotManifest.Summary s = sn.getSummary();
-            int regions = (s != null) ? s.getRegionsTotal() : 0;
-            int files = (s != null) ? s.getExtraFilesTotal() : 0;
-            long compressed = (s != null) ? s.getTotalCompressedBytes() : 0;
-            long uncompressed = (s != null) ? s.getTotalUncompressedBytes() : 0;
-            SnapshotReclamationEstimator.SnapshotSpace space = analysis.spaceFor(sn.getEpochSeconds());
+        for (SnapshotHeader sn : snapshots) {
+            String date = FormatUtil.formatEpoch(sn.epochSeconds());
+            SnapshotHeader.Summary s = sn.summary();
+            int regions = s.regionsTotal();
+            int files = s.extraFilesTotal();
+            long compressed = s.totalCompressedBytes();
+            long uncompressed = s.totalUncompressedBytes();
+            SnapshotReclamationEstimator.SnapshotSpace space = analysis.spaceFor(sn.epochSeconds());
             long uniqueBytes = space != null ? space.uniqueBytes() : 0L;
             long reclaimBytes = space != null ? space.reclaimBytes() : 0L;
-            result.add(new SnapshotInfo(sn.getEpochSeconds(), sn.getSnapshotId(), date, regions, files,
-                    compressed, uncompressed, uniqueBytes, reclaimBytes, sn.isPinned()));
+            result.add(new SnapshotInfo(sn.epochSeconds(), sn.snapshotId(), date, regions, files,
+                    compressed, uncompressed, uniqueBytes, reclaimBytes, sn.pinned()));
         }
         return result;
     }

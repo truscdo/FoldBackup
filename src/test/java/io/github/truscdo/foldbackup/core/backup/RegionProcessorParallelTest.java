@@ -33,6 +33,7 @@ class RegionProcessorParallelTest {
         Path root = tempDir.resolve("backup");
         BlobStore blobs = new BlobStore(root, 6);
         SnapshotStore store = new SnapshotStore(root);
+        store.ensureInitialized();
         RegionProcessor processor = new RegionProcessor(store::getIndex, blobs, 6);
         ScanResult initial = processor.scanWorld(world, null);
         assertTrue(initial.getErrors().isEmpty());

@@ -27,6 +27,8 @@ class StreamingBackupTest {
         Path mca = world.resolve("region/r.0.0.mca");
         io.github.truscdo.foldbackup.core.format.AnvilTestSupport.writeRegionAnvil(mca, region((byte) 1), 6);
         Path root = temp.resolve("store");
+        SnapshotStore store = new SnapshotStore(root);
+        store.ensureInitialized();
         BlobStore blobs = new BlobStore(root, 6) {
             public WriteSession newWriteSession() throws IOException {
                 io.github.truscdo.foldbackup.core.format.AnvilTestSupport.writeRegionAnvil(mca, region((byte) 2), 6);
@@ -43,7 +45,6 @@ class StreamingBackupTest {
         assertArrayEquals(new byte[] { 2 }, written.getChunk(0).getRawChunk());
         assertEquals(io.github.truscdo.foldbackup.core.HashUtil.bytesToHex(RegionStream.inspect(RegionStream.of(written)).hash()),
                 entry.getContentHash());
-        SnapshotStore store = new SnapshotStore(root);
         var snapshot = new SnapshotManifest("S-20260912_100000", 1, "world");
         scan.populateManifest(snapshot);
         store.saveSnapshot(snapshot);
@@ -77,6 +78,8 @@ class StreamingBackupTest {
         Path file = world.resolve("level.dat");
         Files.writeString(file, "before");
         Path root = temp.resolve("store");
+        var store = new SnapshotStore(root);
+        store.ensureInitialized();
         BlobStore blobs = new BlobStore(root, 6);
         var original = new RegionProcessor(blobs, 6, new MetadataIndex()).scanWorld(world, null);
         var scan = new RegionProcessor(blobs, 6, new MetadataIndex()) {
@@ -94,7 +97,6 @@ class StreamingBackupTest {
         assertTrue(entry.getSourceMetadata().isEmpty());
         assertEquals(0, scan.getNewBytes());
 
-        var store = new SnapshotStore(root);
         var snapshot = new SnapshotManifest(SnapshotStore.generateSnapshotId(100), 100, "world");
         scan.populateManifest(snapshot);
         store.saveSnapshot(snapshot);
@@ -123,6 +125,7 @@ class StreamingBackupTest {
             }
         };
         SnapshotStore store = new SnapshotStore(root);
+        store.ensureInitialized();
         RegionProcessor processor = new RegionProcessor(store::getIndex, blobs, 6);
         var first = processor.scanWorld(world, null);
         assertEquals(2, sessions.get());

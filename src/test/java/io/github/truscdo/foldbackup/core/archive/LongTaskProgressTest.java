@@ -47,6 +47,7 @@ class LongTaskProgressTest {
         Path storeDir = temp.resolve("store");
         var blobs = new BlobStore(storeDir, 1);
         var store = new SnapshotStore(storeDir);
+        store.ensureInitialized();
 
         var base = new SnapshotManifest("S-20261116_100000", 1000, "world");
         for (int rx = 0; rx < 4; rx++) {
@@ -149,6 +150,7 @@ class LongTaskProgressTest {
         Path storeDir = temp.resolve("verify-store");
         var blobs = new BlobStore(storeDir, 1);
         var store = new SnapshotStore(storeDir);
+        store.ensureInitialized();
         var snap = new SnapshotManifest("S-20261116_100000", 1000, "world");
         snap.addRegion(saveRegionBlob(blobs, "region/r.0.0.mca", "r0"));
         snap.addRegion(saveRegionBlob(blobs, "region/r.1.0.mca", "r1"));

@@ -30,6 +30,7 @@ class SnapshotStoreTest {
     void backupCoordinatorCommitsSnapshotAndRetentionOnce() throws Exception {
         CountingIndexStore disk = new CountingIndexStore(tempDir.resolve("index.db"));
         SnapshotStore store = new SnapshotStore(tempDir, disk);
+        store.ensureInitialized();
         store.saveSnapshot(withFile("S-20260902_120000", 1000, "old"));
         Path world = Files.createDirectory(tempDir.resolve("world"));
         Files.writeString(world.resolve("level.dat"), "current world");
@@ -38,12 +39,13 @@ class SnapshotStoreTest {
                 new BackupContext(world, "world", "test"), store,
                 new RegionProcessor(store::getIndex, blobs, 6),
                 new RetentionPolicy().setMaxAgeDays(1));
+        int savesBeforeBackup = disk.saves;
         var status = new TaskRegistry().startTask(TaskType.BACKUP).setRunning();
         SnapshotManifest saved = coordinator.runBackup(status);
-        assertEquals(2, disk.saves);
+        assertEquals(savesBeforeBackup + 1, disk.saves);
         assertEquals(List.of(saved.getSnapshotId()), store.listSnapshots());
         assertEquals(store.listSnapshots(), new SnapshotStore(tempDir).listSnapshots());
-        assertFalse(Files.exists(tempDir.resolve("blobs/old")));
+        assertFalse(Files.exists(blobFile("old")));
         for (String blob : store.getIndex().collectAllBlobPaths()) {
             assertTrue(Files.exists(tempDir.resolve(blob)));
         }
@@ -53,6 +55,7 @@ class SnapshotStoreTest {
     void failedSaveAndRetentionKeepMemoryDiskAndBlobsThenRetry() throws Exception {
         CountingIndexStore disk = new CountingIndexStore(tempDir.resolve("index.db"));
         SnapshotStore store = new SnapshotStore(tempDir, disk);
+        store.ensureInitialized();
         SnapshotManifest first = withFile("S-20260902_120000", 1000, "old");
         store.saveSnapshot(first);
         MetadataIndex before = store.getIndex();
@@ -64,11 +67,11 @@ class SnapshotStoreTest {
         assertThrows(IOException.class, () -> store.saveSnapshot(second, policy));
         assertEquals(before.snapshotCount(), store.getIndex().snapshotCount());
         assertEquals(before.collectAllBlobPaths(), store.getIndex().collectAllBlobPaths());
-        assertEquals(1, before.metadataCount());
+        assertEquals(1, before.blobCount());
         assertNull(store.loadSnapshot(second.getEpochSeconds()));
         assertArrayEquals(bytes, Files.readAllBytes(tempDir.resolve("index.db")));
-        assertTrue(Files.exists(tempDir.resolve("blobs/old")));
-        assertTrue(Files.exists(tempDir.resolve("blobs/new")));
+        assertTrue(Files.exists(blobFile("old")));
+        assertTrue(Files.exists(blobFile("new")));
 
         Files.delete(tempDir.resolve("index.db.tmp"));
         int attempts = disk.saves;
@@ -76,15 +79,16 @@ class SnapshotStoreTest {
         assertEquals(attempts + 1, disk.saves);
         assertEquals(List.of(second.getSnapshotId()), store.listSnapshots());
         assertEquals(store.listSnapshots(), new SnapshotStore(tempDir).listSnapshots());
-        assertEquals(1, store.getIndex().metadataCount());
-        assertFalse(Files.exists(tempDir.resolve("blobs/old")));
-        assertTrue(Files.exists(tempDir.resolve("blobs/new")));
+        assertEquals(1, store.getIndex().blobCount());
+        assertFalse(Files.exists(blobFile("old")));
+        assertTrue(Files.exists(blobFile("new")));
     }
 
     @Test
     void failedDeleteKeepsStateAndSuccessfulDeleteCommitsOnce() throws Exception {
         CountingIndexStore disk = new CountingIndexStore(tempDir.resolve("index.db"));
         SnapshotStore store = new SnapshotStore(tempDir, disk);
+        store.ensureInitialized();
         SnapshotManifest first = withFile("S-20260902_120000", 1000, "shared");
         store.saveSnapshot(first);
         SnapshotManifest second = withFile("S-20260902_120001", 1001, "shared");
@@ -96,17 +100,17 @@ class SnapshotStoreTest {
         assertEquals(before.snapshotCount(), store.getIndex().snapshotCount());
         assertEquals(before.collectAllBlobPaths(), store.getIndex().collectAllBlobPaths());
         assertArrayEquals(bytes, Files.readAllBytes(tempDir.resolve("index.db")));
-        assertTrue(Files.exists(tempDir.resolve("blobs/shared")));
+        assertTrue(Files.exists(blobFile("shared")));
         Files.delete(tempDir.resolve("index.db.tmp"));
         int attempts = disk.saves;
         store.deleteSnapshots(List.of(first.getEpochSeconds(), first.getEpochSeconds()));
         assertEquals(attempts + 1, disk.saves);
-        assertEquals(1, store.getIndex().metadataCount());
-        assertTrue(Files.exists(tempDir.resolve("blobs/shared")));
+        assertEquals(1, store.getIndex().blobCount());
+        assertTrue(Files.exists(blobFile("shared")));
         store.deleteSnapshot(second.getEpochSeconds());
         assertEquals(attempts + 2, disk.saves);
-        assertEquals(0, store.getIndex().metadataCount());
-        assertFalse(Files.exists(tempDir.resolve("blobs/shared")));
+        assertEquals(0, store.getIndex().blobCount());
+        assertFalse(Files.exists(blobFile("shared")));
         assertTrue(new SnapshotStore(tempDir).listSnapshots().isEmpty());
     }
 
@@ -117,20 +121,36 @@ class SnapshotStoreTest {
         store.deleteSnapshots(List.of());
         store.deleteSnapshot(1000L);
         assertEquals(0, disk.saves);
+        store.ensureInitialized();
+        int savesBefore = disk.saves;
         store.saveSnapshot(withFile("S-20260902_120000", 1000, "live"));
         Files.writeString(tempDir.resolve("blobs/orphan"), "left over from incomplete GC");
         assertEquals(1, store.collectGarbage());
         assertEquals(0, store.collectGarbage());
         store.deleteSnapshots(List.of());
-        assertEquals(1, disk.saves);
-        assertTrue(Files.exists(tempDir.resolve("blobs/live")));
+        assertEquals(savesBefore + 1, disk.saves);
+        assertTrue(Files.exists(blobFile("live")));
+    }
+
+    private static String hexFor(String label) {
+        return io.github.truscdo.foldbackup.core.HashUtil.xxHash128Hex(
+                label.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private Path blobFile(String blob) {
+        String hash = hexFor(blob);
+        return tempDir.resolve("blobs/" + hash.substring(0, 2) + "/" + hash + ".zst");
     }
 
     private SnapshotManifest withFile(String id, long time, String blob) throws IOException {
-        Files.createDirectories(tempDir.resolve("blobs"));
-        Files.writeString(tempDir.resolve("blobs/" + blob), blob);
+        String hash = hexFor(blob);
+        String relPath = "blobs/" + hash.substring(0, 2) + "/" + hash + ".zst";
+        Path file = tempDir.resolve(relPath);
+        Files.createDirectories(file.getParent());
+        byte[] content = blob.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Files.write(file, content);
         SnapshotManifest manifest = snapshot(id, time);
-        manifest.addExtraFile(new FileEntry("level.dat", "a".repeat(32), "blobs/" + blob, 3, 3));
+        manifest.addExtraFile(new FileEntry("level.dat", hash, relPath, content.length, content.length));
         return manifest;
     }
 
@@ -142,9 +162,14 @@ class SnapshotStoreTest {
         }
 
         @Override
-        public void save(MetadataIndex index) throws IOException {
+        MetadataIndex commitV2(
+                MetadataIndex newHot,
+                IndexV2Format.EncodedFrame hotFrame,
+                ColdSource coldSource,
+                long prevGeneration,
+                boolean verifySelfBeforeRename) throws IOException {
             saves++;
-            super.save(index);
+            return super.commitV2(newHot, hotFrame, coldSource, prevGeneration, verifySelfBeforeRename);
         }
     }
 
@@ -175,8 +200,8 @@ class SnapshotStoreTest {
         SnapshotManifest first = snapshot("S-20260902_120000", 1_788_351_200L);
         store.saveSnapshot(first);
 
-        assertEquals(1, Files.readAllBytes(tempDir.resolve("index.db"))[4] & 0xff,
-                "Epoch-key changes retain index.db version 1");
+        assertEquals(2, Files.readAllBytes(tempDir.resolve("index.db"))[4] & 0xff,
+                "index.db v2 format uses version 2");
         assertEquals(first.getEpochSeconds(), store.resolveEpoch(first.getSnapshotId()));
         assertEquals(first.getEpochSeconds(), new SnapshotStore(tempDir).resolveEpoch(first.getSnapshotId()));
         String localEpochZeroId = "S-" + DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.ROOT)
@@ -209,6 +234,7 @@ class SnapshotStoreTest {
     void setPinnedPersistsIdempotentlyAndProtectsAgainstManualDelete() throws Exception {
         CountingIndexStore disk = new CountingIndexStore(tempDir.resolve("index.db"));
         SnapshotStore store = new SnapshotStore(tempDir, disk);
+        store.ensureInitialized();
         SnapshotManifest manifest = withFile("S-20260902_120000", 1_000L, "keep");
         manifest.setTags(List.of("manual", "milestone"));
         store.saveSnapshot(manifest);
@@ -228,7 +254,7 @@ class SnapshotStoreTest {
         IOException deleteError = assertThrows(IOException.class, () -> store.deleteSnapshot(1_000L));
         assertInstanceOf(SnapshotStore.SnapshotPinnedException.class, deleteError);
         assertTrue(deleteError.getMessage().contains("unpin"));
-        assertTrue(Files.exists(tempDir.resolve("blobs/keep")));
+        assertTrue(Files.exists(blobFile("keep")));
 
         assertTrue(store.setPinned(1_000L, false));
         assertEquals(savesAfterCreate + 2, disk.saves);
@@ -241,7 +267,7 @@ class SnapshotStoreTest {
 
         var gc = store.deleteSnapshot(1_000L);
         assertTrue(gc.isClean());
-        assertFalse(Files.exists(tempDir.resolve("blobs/keep")));
+        assertFalse(Files.exists(blobFile("keep")));
         assertTrue(new SnapshotStore(tempDir).listSnapshots().isEmpty());
     }
 
@@ -249,24 +275,38 @@ class SnapshotStoreTest {
     void deleteSnapshotsWithPinnedMemberRejectsEntireBatchWithoutPartialDeletion() throws Exception {
         CountingIndexStore disk = new CountingIndexStore(tempDir.resolve("index.db"));
         SnapshotStore store = new SnapshotStore(tempDir, disk);
-        Files.createDirectories(tempDir.resolve("blobs"));
+        store.ensureInitialized();
 
-        Files.writeString(tempDir.resolve("blobs/u1"), "u1");
-        Files.writeString(tempDir.resolve("blobs/sh"), "sh");
+        String h1 = hexFor("u1");
+        String p1 = "blobs/" + h1.substring(0, 2) + "/" + h1 + ".zst";
+        Files.createDirectories(tempDir.resolve(p1).getParent());
+        Files.writeString(tempDir.resolve(p1), "u1");
+
+        String hs = hexFor("sh");
+        String ps = "blobs/" + hs.substring(0, 2) + "/" + hs + ".zst";
+        Files.createDirectories(tempDir.resolve(ps).getParent());
+        Files.writeString(tempDir.resolve(ps), "sh");
+
         SnapshotManifest s1 = snapshot("S-20260902_100000", 1_000L);
-        s1.addExtraFile(new FileEntry("u1.dat", "1".repeat(32), "blobs/u1", 2, 2));
-        s1.addExtraFile(new FileEntry("sh.dat", "s".repeat(32), "blobs/sh", 2, 2));
+        s1.addExtraFile(new FileEntry("u1.dat", h1, p1, 2, 2));
+        s1.addExtraFile(new FileEntry("sh.dat", hs, ps, 2, 2));
         store.saveSnapshot(s1);
 
-        Files.writeString(tempDir.resolve("blobs/u2"), "u2");
+        String h2 = hexFor("u2");
+        String p2 = "blobs/" + h2.substring(0, 2) + "/" + h2 + ".zst";
+        Files.createDirectories(tempDir.resolve(p2).getParent());
+        Files.writeString(tempDir.resolve(p2), "u2");
         SnapshotManifest s2 = snapshot("S-20260902_110000", 2_000L);
-        s2.addExtraFile(new FileEntry("u2.dat", "2".repeat(32), "blobs/u2", 2, 2));
-        s2.addExtraFile(new FileEntry("sh.dat", "s".repeat(32), "blobs/sh", 2, 2));
+        s2.addExtraFile(new FileEntry("u2.dat", h2, p2, 2, 2));
+        s2.addExtraFile(new FileEntry("sh.dat", hs, ps, 2, 2));
         store.saveSnapshot(s2);
 
-        Files.writeString(tempDir.resolve("blobs/u3"), "u3");
+        String h3 = hexFor("u3");
+        String p3 = "blobs/" + h3.substring(0, 2) + "/" + h3 + ".zst";
+        Files.createDirectories(tempDir.resolve(p3).getParent());
+        Files.writeString(tempDir.resolve(p3), "u3");
         SnapshotManifest s3 = snapshot("S-20260902_120000", 3_000L);
-        s3.addExtraFile(new FileEntry("u3.dat", "3".repeat(32), "blobs/u3", 2, 2));
+        s3.addExtraFile(new FileEntry("u3.dat", h3, p3, 2, 2));
         store.saveSnapshot(s3);
         assertTrue(store.setPinned(2_000L, true));
         int savesBeforeDelete = disk.saves;
@@ -281,19 +321,19 @@ class SnapshotStoreTest {
         SnapshotStore reloaded = new SnapshotStore(tempDir);
         assertEquals(List.of("S-20260902_120000", "S-20260902_110000", "S-20260902_100000"),
                 reloaded.listSnapshots());
-        assertTrue(Files.exists(tempDir.resolve("blobs/u1")));
-        assertTrue(Files.exists(tempDir.resolve("blobs/u2")));
-        assertTrue(Files.exists(tempDir.resolve("blobs/u3")));
-        assertTrue(Files.exists(tempDir.resolve("blobs/sh")));
+        assertTrue(Files.exists(tempDir.resolve(p1)));
+        assertTrue(Files.exists(tempDir.resolve(p2)));
+        assertTrue(Files.exists(tempDir.resolve(p3)));
+        assertTrue(Files.exists(tempDir.resolve(ps)));
 
         // Unpin then batch-delete s1 + s2: shared blob sh is reclaimed while s3/u3 stay intact
         assertTrue(store.setPinned(2_000L, false));
         var gc = store.deleteSnapshots(List.of(1_000L, 2_000L));
         assertTrue(gc.isClean());
-        assertFalse(Files.exists(tempDir.resolve("blobs/u1")));
-        assertFalse(Files.exists(tempDir.resolve("blobs/u2")));
-        assertFalse(Files.exists(tempDir.resolve("blobs/sh")));
-        assertTrue(Files.exists(tempDir.resolve("blobs/u3")));
+        assertFalse(Files.exists(tempDir.resolve(p1)));
+        assertFalse(Files.exists(tempDir.resolve(p2)));
+        assertFalse(Files.exists(tempDir.resolve(ps)));
+        assertTrue(Files.exists(tempDir.resolve(p3)));
         assertEquals(List.of("S-20260902_120000"), new SnapshotStore(tempDir).listSnapshots());
     }
 

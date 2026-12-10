@@ -320,6 +320,7 @@ class PreviewPreparationTest {
         if (entities != null)
             writeRegion(world.resolve("entities/r.0.0.mca"), entities);
         var store = new SnapshotStore(temp.resolve("store"));
+        store.ensureInitialized();
         var blobs = new BlobStore(temp.resolve("store"), 6);
         var scan = new RegionProcessor(store::getIndex, blobs, 6).scanWorld(world, null, null);
         assertTrue(scan.getErrors().isEmpty(), scan.getErrors().toString());

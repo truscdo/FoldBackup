@@ -25,6 +25,7 @@ class EntityRollbackStorageTest {
 
     private SnapshotManifest backup(Path world) throws Exception {
         snapshots = new SnapshotStore(temp.resolve("store"));
+        snapshots.ensureInitialized();
         blobs = new BlobStore(temp.resolve("store"), 6);
         var scan = new RegionProcessor(snapshots::getIndex, blobs, 6).scanWorld(world, null, null);
         assertTrue(scan.getErrors().isEmpty(), scan.getErrors().toString());

@@ -62,6 +62,7 @@ class ArchiveCreatorDiffTest {
     @Test void parallelAndSerialDiffEntriesMatchIncludingDeletionsAndSignedTimestamps() throws Exception {
         var blobs = new BlobStore(temp.resolve("store"), 1);
         var store = new SnapshotStore(blobs.getRootDir());
+        store.ensureInitialized();
         var base = new SnapshotManifest("S-20260917_100000", 1000, "world");
         var target = new SnapshotManifest("S-20260917_110000", 2000, "world");
         for (int dir = 0; dir < 6; dir++) {
@@ -114,6 +115,7 @@ class ArchiveCreatorDiffTest {
     @Test void existingArchiveIsRejectedBeforeComparisonAndPreserved() throws Exception {
         var blobs = new BlobStore(temp.resolve("store"), 1);
         var store = new SnapshotStore(blobs.getRootDir());
+        store.ensureInitialized();
         var base = new SnapshotManifest("S-20260917_100000", 1000, "world");
         var target = new SnapshotManifest("S-20260917_110000", 2000, "world");
         store.saveSnapshot(base);
@@ -138,6 +140,7 @@ class ArchiveCreatorDiffTest {
     @Test void cancellationBeforeArchiveAndClosedGeneratorCleanUp() throws Exception {
         var blobs = new BlobStore(temp.resolve("store"), 1);
         var store = new SnapshotStore(blobs.getRootDir());
+        store.ensureInitialized();
         var base = new SnapshotManifest("S-20260917_100000", 1000, "world");
         var target = new SnapshotManifest("S-20260917_110000", 2000, "world");
         store.saveSnapshot(base);

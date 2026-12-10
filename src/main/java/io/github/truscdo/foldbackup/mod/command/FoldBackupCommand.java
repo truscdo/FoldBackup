@@ -4,6 +4,7 @@ import io.github.truscdo.foldbackup.core.BackupExporter;
 import io.github.truscdo.foldbackup.core.BackupResult;
 import io.github.truscdo.foldbackup.core.FormatUtil;
 import io.github.truscdo.foldbackup.core.PageSlice;
+import io.github.truscdo.foldbackup.core.store.SnapshotHeader;
 import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 import io.github.truscdo.foldbackup.core.store.SnapshotReclamationEstimator;
 import io.github.truscdo.foldbackup.core.store.SnapshotStore;
@@ -176,12 +177,12 @@ public class FoldBackupCommand {
                         if (epochSeconds == null) {
                                 return 0;
                         }
-                        SnapshotManifest manifest = store.loadSnapshot(epochSeconds);
-                        if (manifest == null) {
+                        SnapshotHeader header = store.findSnapshotHeader(epochSeconds);
+                        if (header == null) {
                                 CommandFeedback.failure(source, mod, "foldbackup.command.info.not_found", id);
                                 return 0;
                         }
-                        if (manifest.isPinned()) {
+                        if (header.pinned()) {
                                 CommandFeedback.failure(source, mod, "foldbackup.command.delete.pinned", id, id);
                                 return 0;
                         }
@@ -192,7 +193,7 @@ public class FoldBackupCommand {
                         try {
                                 SnapshotReclamationEstimator.SubsetDeletionEstimate estimate =
                                                 SnapshotReclamationEstimator.estimateSubsetDeletion(
-                                                                store.loadAllSnapshots(), epochs,
+                                                                store.getIndex(), epochs,
                                                                 store.indexFileSizeBytes());
                                 source.sendSuccess(() -> CommandFeedback.text(source, mod,
                                                 "foldbackup.command.delete.dry_run.title",
@@ -325,7 +326,7 @@ public class FoldBackupCommand {
                         if (store == null) {
                                 return builder.buildFuture();
                         }
-                        int totalPages = PageSlice.totalPages(store.listSnapshots().size(), LIST_PAGE_SIZE);
+                        int totalPages = PageSlice.totalPages(store.getIndex().snapshotCount(), LIST_PAGE_SIZE);
                         if (totalPages <= 0) {
                                 return builder.buildFuture();
                         }
@@ -432,43 +433,41 @@ public class FoldBackupCommand {
                 if (store == null) {
                         return 0;
                 }
-                SnapshotManifest snapshot = loadSnapshotForInfo(
+                SnapshotHeader header = BackendGuard.requireSnapshotHeader(
                                 store, id, BackendGuard.reporterFor(source, mod));
-                if (snapshot == null) {
+                if (header == null) {
                         return 0;
                 }
 
                 SnapshotReclamationEstimator.RepositorySpaceAnalysis analysis =
-                                SnapshotReclamationEstimator.analyze(store.loadAllSnapshots(),
+                                SnapshotReclamationEstimator.analyze(store.getIndex(),
                                                 store.indexFileSizeBytes());
-                SnapshotReclamationEstimator.SnapshotSpace space = analysis.spaceFor(snapshot.getEpochSeconds());
+                SnapshotReclamationEstimator.SnapshotSpace space = analysis.spaceFor(header.epochSeconds());
 
-                String date = FormatUtil.formatEpoch(snapshot.getEpochSeconds());
+                String date = FormatUtil.formatEpoch(header.epochSeconds());
                 source.sendSuccess(() -> CommandFeedback.text(source, mod, "foldbackup.command.info.title",
-                                snapshot.getSnapshotId()), false);
+                                header.snapshotId()), false);
                 source.sendSuccess(() -> CommandFeedback.text(source, mod, "foldbackup.command.info.time",
                                 date), false);
                 source.sendSuccess(() -> CommandFeedback.text(source, mod,
-                                snapshot.isPinned()
+                                header.pinned()
                                                 ? "foldbackup.command.info.pinned_yes"
                                                 : "foldbackup.command.info.pinned_no"),
                                 false);
-                if (snapshot.getSummary() != null) {
-                        var summary = snapshot.getSummary();
-                        source.sendSuccess(() -> CommandFeedback.text(source, mod,
-                                        "foldbackup.command.info.regions",
-                                        summary.getRegionsTotal(), summary.getRegionsChanged()), false);
-                        source.sendSuccess(() -> CommandFeedback.text(source, mod,
-                                        "foldbackup.command.info.files",
-                                        summary.getExtraFilesTotal(), summary.getExtraFilesChanged()), false);
-                        source.sendSuccess(() -> CommandFeedback.text(source, mod,
-                                        "foldbackup.command.info.size",
-                                        FormatUtil.formatSize(summary.getTotalCompressedBytes()),
-                                        FormatUtil.formatSize(summary.getTotalUncompressedBytes())), false);
-                        source.sendSuccess(() -> CommandFeedback.text(source, mod,
-                                        "foldbackup.command.info.new_data",
-                                        FormatUtil.formatSize(summary.getNewBlobBytes())), false);
-                }
+                SnapshotHeader.Summary summary = header.summary();
+                source.sendSuccess(() -> CommandFeedback.text(source, mod,
+                                "foldbackup.command.info.regions",
+                                summary.regionsTotal(), summary.regionsChanged()), false);
+                source.sendSuccess(() -> CommandFeedback.text(source, mod,
+                                "foldbackup.command.info.files",
+                                summary.extraFilesTotal(), summary.extraFilesChanged()), false);
+                source.sendSuccess(() -> CommandFeedback.text(source, mod,
+                                "foldbackup.command.info.size",
+                                FormatUtil.formatSize(summary.totalCompressedBytes()),
+                                FormatUtil.formatSize(summary.totalUncompressedBytes())), false);
+                source.sendSuccess(() -> CommandFeedback.text(source, mod,
+                                "foldbackup.command.info.new_data",
+                                FormatUtil.formatSize(summary.newBlobBytes())), false);
                 if (space != null) {
                         source.sendSuccess(() -> CommandFeedback.text(source, mod,
                                         "foldbackup.command.info.space",

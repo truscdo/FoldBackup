@@ -7,24 +7,26 @@ import io.github.truscdo.foldbackup.core.cleanup.SnapshotCleanupPlanner;
 import io.github.truscdo.foldbackup.core.cleanup.WriteSpaceBudget;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * Manages snapshot manifests using a single binary index file
- * ({@code index.db}).
+ * 基于单文件双压缩帧 {@code index.db}（v2）的快照仓库管理器。
  * <p>
- * On construction, {@link IndexStore} reads the entire index into memory.
- * Queries use the last loaded/committed immutable in-memory index with zero I/O.
- * Each write session acquires a directory lock and reloads the disk index before
- * modifying it, so separate processes cannot overwrite each other's commits.
- * Writes rebuild the full file atomically (tmp + rename) — no append-only
- * complexity, no checkpoint, no compaction needed.
+ * 热数据（路径池、物理副本池、内容映射池、快照头与条目映射、最新快照源属性）冻结常驻内存，
+ * 全程无锁并发读；历史快照源属性驻留磁盘冷帧，按需流式解压读取。
+ * 写会话获取目录互斥锁并做缺失保护与头部三元组一致校验。
  */
 public class SnapshotStore {
 
@@ -57,26 +59,28 @@ public class SnapshotStore {
     }
 
     SnapshotStore(Path backupRoot, IndexStore indexStore, BlobMaintenance blobMaintenance,
-            long lockTimeoutMillis) throws IOException {
+                  long lockTimeoutMillis) throws IOException {
         this.backupRoot = backupRoot;
         this.indexStore = indexStore;
         this.blobMaintenance = blobMaintenance;
         this.lockTimeoutMillis = Math.max(0L, lockTimeoutMillis);
         this.directoryLock = BackupDirectoryLock.forRoot(backupRoot);
         try (WriteSession ignored = beginWrite()) {
-            // beginWrite loads under the directory lock.
+            // beginWrite 负责加锁、缺失保护与首次热加载
         }
     }
 
     /**
-     * 加锁后刷新索引；锁须覆盖 Blob 生成、去重查询、索引提交和 GC。
+     * 加锁后校验缺失保护并刷新热索引；锁须覆盖 Blob 生成、去重查询、索引提交与 GC。
      * 可在同一线程嵌套使用，必须通过 try-with-resources 在原线程关闭。
-     * 普通查询读取本实例最近加载/提交的稳定视图，不自动刷新其他进程的提交。
      */
     public WriteSession beginWrite() throws IOException {
         directoryLock.lock(this, lockTimeoutMillis);
         try {
-            if (writeDepth.get() == 0) metadataIndex = indexStore.load().freeze();
+            if (writeDepth.get() == 0) {
+                verifyIndexPresenceOrEmptyBlobs();
+                metadataIndex = indexStore.load().freeze();
+            }
             writeDepth.set(writeDepth.get() + 1);
             return new WriteSession();
         } catch (IOException | RuntimeException e) {
@@ -86,6 +90,51 @@ public class SnapshotStore {
                 e.addSuppressed(closeError);
             }
             throw e;
+        }
+    }
+
+    /** 缺失保护：若 index.db 不存在而 blobs/ 存在任意常规有效副本文件（非 .wip），立即硬拦截。 */
+    private void verifyIndexPresenceOrEmptyBlobs() throws IOException {
+        Path indexFile = backupRoot.resolve(RepositoryLayout.INDEX_FILE);
+        if (!Files.notExists(indexFile, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isRegularFile(indexFile, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Not a regular index file: " + indexFile);
+            }
+            return;
+        }
+        Path blobsDir = backupRoot.resolve(RepositoryLayout.BLOBS_DIR);
+        if (Files.notExists(blobsDir, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        if (Files.isSymbolicLink(blobsDir) || !Files.isDirectory(blobsDir, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Invalid blob directory while index.db is missing: " + blobsDir);
+        }
+        try (var stream = Files.walk(blobsDir)) {
+            for (Path p : (Iterable<Path>) stream::iterator) {
+                if (p.equals(blobsDir)) continue;
+                BasicFileAttributes attrs = Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (attrs.isSymbolicLink()) {
+                    throw new IOException("Symbolic link inside blobs/ while index.db is missing: " + p);
+                }
+                if (attrs.isRegularFile() && !p.getFileName().toString().endsWith(RepositoryLayout.WIP_SUFFIX)) {
+                    throw new IOException("Index file index.db is missing while valid blob files exist in blobs/: "
+                            + backupRoot.relativize(p));
+                }
+            }
+        } catch (UncheckedIOException e) {
+            throw e.getCause() != null ? e.getCause() : new IOException("Failed to scan blobs/", e);
+        }
+    }
+
+    /**
+     * 统一空库占位：在全新空仓库首次准备写入任何物理副本前，原子落盘 0 快照空 v2 {@code index.db}。
+     */
+    public void ensureInitialized() throws IOException {
+        try (WriteSession ignored = beginWrite()) {
+            Path indexFile = backupRoot.resolve(RepositoryLayout.INDEX_FILE);
+            if (Files.notExists(indexFile, LinkOption.NOFOLLOW_LINKS)) {
+                metadataIndex = indexStore.saveEmptyPlaceholder();
+            }
         }
     }
 
@@ -167,7 +216,7 @@ public class SnapshotStore {
     // Writes
     // ──────────────────────────────────────────────
 
-    /** 将快照及其条目 metadata 写入索引，并原子提交索引文件。 */
+    /** 将快照及其条目写入索引，并原子提交索引文件。 */
     public void saveSnapshot(SnapshotManifest manifest) throws IOException {
         saveSnapshot(manifest, null);
     }
@@ -205,78 +254,53 @@ public class SnapshotStore {
 
     /**
      * 更新快照的保留状态（幂等）；状态未变时跳过写盘并返回 {@code false}。
+     * 在 v2 仓库下直接复用热池引用并原样拷贝已压缩冷帧切片，不解压也不重压冷帧。
      */
     public boolean setPinned(long epochSeconds, boolean pinned) throws IOException {
         try (WriteSession ignored = beginWrite()) {
-            SnapshotManifest existing = metadataIndex.loadSnapshot(epochSeconds);
-            if (existing == null) {
+            if (metadataIndex.findHeader(epochSeconds) == null) {
                 throw new MissingSnapshotManifestException(String.valueOf(epochSeconds));
             }
-            MetadataIndex next = metadataIndex.copy();
-            if (!next.setSnapshotPinned(epochSeconds, pinned)) {
+            MetadataIndex updated = metadataIndex.withSnapshotPinned(epochSeconds, pinned);
+            if (updated == null) {
                 return false;
             }
-            commit(next, -1L);
+            if (metadataIndex.isFromV1()) {
+                var stage = new IndexV2Compactor.WriteStage(updated);
+                var compacted = stage.compactFinal(() -> IndexV2ColdCodec.ColdData.EMPTY);
+                metadataIndex = indexStore.saveFull(compacted.hotIndex(), compacted.coldData(), 0L, true);
+            } else {
+                metadataIndex = indexStore.saveLightweight(updated, metadataIndex.headerInfo());
+            }
             return true;
         }
     }
 
     private SaveResult saveSnapshotLocked(SnapshotManifest manifest, RetentionPolicy retentionPolicy) throws IOException {
-        if (!isValidSnapshotId(manifest.getSnapshotId()))
+        if (!isValidSnapshotId(manifest.getSnapshotId())) {
             throw new IOException("Invalid snapshot ID: " + manifest.getSnapshotId());
-        if (metadataIndex.loadSnapshot(manifest.getEpochSeconds()) != null)
+        }
+        if (metadataIndex.findHeader(manifest.getEpochSeconds()) != null) {
             throw new IOException("Snapshot epoch already exists: " + manifest.getEpochSeconds());
-        if (metadataIndex.findEpochBySnapshotId(manifest.getSnapshotId()).isPresent())
+        }
+        if (metadataIndex.findEpochBySnapshotId(manifest.getSnapshotId()).isPresent()) {
             throw new IOException("Snapshot ID already exists: " + manifest.getSnapshotId());
-        MetadataIndex next = metadataIndex.copy();
-        // 1. Convert all entries to EntryMetadata
-        List<EntryMetadata> allEntries = new ArrayList<>();
-        if (manifest.getRegions() != null) {
-            for (RegionEntry re : manifest.getRegions()) {
-                allEntries.add(new EntryMetadata(
-                        EntryMetadata.Type.REGION,
-                        re.getFilename(),
-                        re.getContentHash(),
-                        re.getBlobPath(),
-                        re.getSizeCompressed(),
-                        re.getSizeUncompressed(),
-                        re.getSourceMetadata()));
-            }
-        }
-        if (manifest.getExtraFiles() != null) {
-            for (FileEntry fe : manifest.getExtraFiles()) {
-                allEntries.add(new EntryMetadata(
-                        EntryMetadata.Type.FILE,
-                        fe.getFilename(),
-                        fe.getSourceHash(),
-                        fe.getBlobPath(),
-                        fe.getSizeCompressed(),
-                        fe.getSizeUncompressed(),
-                        fe.getSourceMetadata()));
-            }
         }
 
-        // 2. Collect metadata hashes and add metadata to the staged copy
-        List<String> entryHashes = new ArrayList<>(allEntries.size());
-        for (EntryMetadata entry : allEntries) {
-            String metaHash = entry.getMetadataHash();
-            entryHashes.add(metaHash);
+        var stage = new IndexV2Compactor.WriteStage(metadataIndex);
+        stage.addSnapshot(manifest);
 
-            if (next.getMetadata(metaHash) == null) {
-                next.addMetadata(entry);
-            }
-        }
-
-        // 3. Add snapshot and apply retention to the staged copy
-        next.addSnapshot(manifest, entryHashes);
         // 清理崩溃遗留的 index.db.tmp，避免被 RepositoryUsage 计入 plannedBytes 导致保留策略静默过删。
         long discardedTempBytes = indexStore.discardTemporary();
         if (discardedTempBytes > 0) {
             LOG.info("Discarded stale temporary index ({} bytes) before retention planning", discardedTempBytes);
         }
-        CleanupAssessment cleanup = planCleanup(next, retentionPolicy);
+
+        long newEntryCount = (manifest.getRegions() != null ? manifest.getRegions().size() : 0L)
+                + (manifest.getExtraFiles() != null ? manifest.getExtraFiles().size() : 0L);
+        CleanupAssessment cleanup = planCleanup(stage, retentionPolicy, newEntryCount);
         SnapshotCleanupPlanner.Plan plan = cleanup != null ? cleanup.plan() : null;
-        int pinnedCount = countPinnedSnapshots(next);
+        int pinnedCount = countPinnedSnapshots(stage.headers());
         List<Long> expiredEpochs = List.of();
         boolean allowCapacityOverLimit = false;
         if (plan != null) {
@@ -311,21 +335,18 @@ public class SnapshotStore {
             }
         }
 
-        // 4. Atomically persist to disk and collect unreferenced blobs
-        long precomputedSize = cleanup != null && expiredEpochs.isEmpty() ? cleanup.nextIndexBytes() : -1L;
+        // 移除全部待淘汰快照后，统一仅执行唯一一次热冷联合 GC 与编码压缩
         SaveResult[] resultHolder = new SaveResult[] { SaveResult.NONE };
         boolean softQuotaAllowed = allowCapacityOverLimit;
-        removeAndCommit(next, expiredEpochs, manifest, precomputedSize,
+        removeAndCommit(stage, expiredEpochs, manifest,
                 plan != null ? gc -> resultHolder[0] = verifyCleanup(retentionPolicy, plan, gc, softQuotaAllowed) : null);
         return resultHolder[0];
     }
 
-    private static int countPinnedSnapshots(MetadataIndex index) {
+    private static int countPinnedSnapshots(List<SnapshotHeader> headers) {
         int count = 0;
-        for (SnapshotManifest sn : index.getSnapshots()) {
-            if (sn.isPinned()) {
-                count++;
-            }
+        for (SnapshotHeader h : headers) {
+            if (h.pinned()) count++;
         }
         return count;
     }
@@ -362,40 +383,43 @@ public class SnapshotStore {
         public String snapshotId() { return snapshotId; }
     }
 
-    /** 写入新 blob 前检查空间；外层写锁应持续覆盖后续扫描与提交。 */
+    /** 写入新 blob 前检查空间并确保空库占位已原子落盘；外层写锁应持续覆盖后续扫描与提交。 */
     public long prepareBackup() throws IOException {
         try (WriteSession ignored = beginWrite()) {
-            long indexBytes = IndexStore.serializedSize(metadataIndex);
+            ensureInitialized();
+            long indexBytes = Files.size(backupRoot.resolve(RepositoryLayout.INDEX_FILE));
             new WriteSpaceBudget(backupRoot, indexBytes, 0).check();
             return indexBytes;
         }
     }
 
-    private record CleanupAssessment(SnapshotCleanupPlanner.Plan plan, long nextIndexBytes, long freeAfterCommit) {}
+    private record CleanupAssessment(SnapshotCleanupPlanner.Plan plan, long freeAfterCommit) {}
 
-    private CleanupAssessment planCleanup(MetadataIndex next, RetentionPolicy policy) throws IOException {
+    private CleanupAssessment planCleanup(
+            IndexV2Compactor.WriteStage stage, RetentionPolicy policy, long newEntryCount) throws IOException {
         if (policy == null || !policy.isEnabled() || !policy.hasLimits()) return null;
-        RepositoryUsage usage = RepositoryUsage.read(backupRoot, next.getSnapshots());
-        // 计入本次待提交索引的增长；删除 metadata 后的缩小不作为可保证的 blob 收益。
-        long nextIndexBytes = IndexStore.validatedSerializedSize(next);
-        long plannedBytes = Math.addExact(usage.totalBytes() - usage.indexBytes(), nextIndexBytes);
-        long freeAfterCommit = Math.max(0, usage.usableBytes() - Math.max(0, nextIndexBytes - usage.indexBytes()));
+        MetadataIndex planningView = stage.buildPlanningView();
+        RepositoryUsage usage = RepositoryUsage.read(backupRoot, planningView);
+        long conservativeDelta = Math.max(256L, Math.multiplyExact(newEntryCount, 64L));
+        long estNextIndexBytes = Math.addExact(usage.indexBytes(), conservativeDelta);
+        long plannedBytes = Math.addExact(usage.totalBytes() - usage.indexBytes(), estNextIndexBytes);
+        long freeAfterCommit = Math.max(0L, usage.usableBytes() - conservativeDelta);
         return new CleanupAssessment(
-                policy.plan(next.getSnapshots(), plannedBytes, freeAfterCommit, System.currentTimeMillis() / 1000L),
-                nextIndexBytes, freeAfterCommit);
+                policy.plan(planningView, plannedBytes, freeAfterCommit, System.currentTimeMillis() / 1000L),
+                freeAfterCommit);
     }
 
     private SaveResult verifyCleanup(RetentionPolicy policy, SnapshotCleanupPlanner.Plan plan,
                                      BlobMaintenance.GcResult gc, boolean allowCapacityOverLimit) throws IOException {
         if (plan == null) return SaveResult.NONE;
-        RepositoryUsage usage = RepositoryUsage.read(backupRoot, metadataIndex.getSnapshots());
-        var snapshots = metadataIndex.getSnapshots();
-        long oldest = snapshots.stream().mapToLong(SnapshotManifest::getEpochSeconds).min().orElse(0);
-        long newest = snapshots.stream().mapToLong(SnapshotManifest::getEpochSeconds).max().orElse(0);
+        RepositoryUsage usage = RepositoryUsage.read(backupRoot, metadataIndex);
+        var headers = metadataIndex.getSnapshotHeaders();
+        long oldest = headers.stream().mapToLong(SnapshotHeader::epochSeconds).min().orElse(0);
+        long newest = headers.stream().mapToLong(SnapshotHeader::epochSeconds).max().orElse(0);
         LOG.info("Cleanup: deletions={}, expectedBytes={}, actualBytes={}, repositoryBytes={}, usableBytes={}, "
                         + "remainingSnapshots={}, oldestEpochSeconds={}, newestEpochSeconds={}, gc={}",
                 plan.deletions(), plan.reclaimedBytes(), gc.reclaimedBytes(), usage.totalBytes(),
-                usage.usableBytes(), snapshots.size(), oldest, newest, gc);
+                usage.usableBytes(), headers.size(), oldest, newest, gc);
         long capacityDeficit = policy.capacityDeficit(usage.totalBytes());
         long freeSpaceDeficit = policy.freeSpaceDeficit(usage.usableBytes());
         if (!gc.isClean() || freeSpaceDeficit > 0) {
@@ -407,7 +431,7 @@ public class SnapshotStore {
                 throw new IOException("Cleanup incomplete: capacity deficit=" + capacityDeficit
                         + ", free-space deficit=" + freeSpaceDeficit + ", gc=" + gc);
             }
-            int pinnedSnapshots = (int) snapshots.stream().filter(SnapshotManifest::isPinned).count();
+            int pinnedSnapshots = countPinnedSnapshots(headers);
             LOG.warn("Repository size exceeds maxSize limit by {} bytes after cleanup due to {} pinned snapshot(s); "
                     + "snapshot committed under soft quota", capacityDeficit, pinnedSnapshots);
             return new SaveResult(capacityDeficit, pinnedSnapshots);
@@ -420,14 +444,18 @@ public class SnapshotStore {
         void check(BlobMaintenance.GcResult gc) throws IOException;
     }
 
-    /** 提交已暂存的快照删除并运行孤儿 blob GC；提交本身失败直接抛 IOException，已提交后的清理失败按需包装。 */
-    private BlobMaintenance.GcResult removeAndCommit(MetadataIndex next, Collection<Long> epochsToRemove,
-            SnapshotManifest committedManifest, long precomputedValidatedSize,
-            PostCommitCheck postCommit) throws IOException {
+    private BlobMaintenance.GcResult removeAndCommit(
+            IndexV2Compactor.WriteStage stage,
+            Collection<Long> epochsToRemove,
+            SnapshotManifest committedManifest,
+            PostCommitCheck postCommit
+    ) throws IOException {
         for (long epoch : epochsToRemove) {
-            next.removeSnapshot(epoch);
+            stage.removeSnapshot(epoch);
         }
-        commit(next, precomputedValidatedSize);
+        if (stage.isModified()) {
+            commitStage(stage);
+        }
         try {
             BlobMaintenance.GcResult gc = collectGarbageDetailedLocked();
             if (postCommit != null) {
@@ -443,36 +471,32 @@ public class SnapshotStore {
         }
     }
 
+    private void commitStage(IndexV2Compactor.WriteStage stage) throws IOException {
+        boolean upgradingFromV1 = metadataIndex.isFromV1();
+        long prevGen = (!upgradingFromV1 && metadataIndex.headerInfo() != null)
+                ? metadataIndex.headerInfo().generation()
+                : 0L;
+        var compacted = stage.compactFinal(() -> indexStore.loadFullColdForReorg(metadataIndex));
+        metadataIndex = indexStore.saveFull(compacted.hotIndex(), compacted.coldData(), prevGen, upgradingFromV1);
+    }
+
     /** 从索引删除一个快照，并回收不再引用的 metadata 与 blob；返回 GC 结果以暴露未清净状态。 */
     public BlobMaintenance.GcResult deleteSnapshot(long epochSeconds) throws IOException {
         return deleteSnapshots(List.of(epochSeconds));
     }
 
-    /** 批量删除快照并执行一次 metadata 与 blob 垃圾回收；返回 GC 结果以暴露未清净状态。 */
+    /** 批量删除快照并执行一次联合 GC 与 blob 垃圾回收；返回 GC 结果以暴露未清净状态。 */
     public BlobMaintenance.GcResult deleteSnapshots(Collection<Long> snapshotEpochs) throws IOException {
         try (WriteSession ignored = beginWrite()) {
             for (long epoch : snapshotEpochs) {
-                SnapshotManifest manifest = metadataIndex.loadSnapshot(epoch);
-                if (manifest != null && manifest.isPinned()) {
-                    throw new SnapshotPinnedException(manifest.getSnapshotId());
+                SnapshotHeader header = metadataIndex.findHeader(epoch);
+                if (header != null && header.pinned()) {
+                    throw new SnapshotPinnedException(header.snapshotId());
                 }
             }
-            return removeAndCommit(metadataIndex.copy(), snapshotEpochs, null, -1L, null);
+            var stage = new IndexV2Compactor.WriteStage(metadataIndex);
+            return removeAndCommit(stage, snapshotEpochs, null, null);
         }
-    }
-
-    /** 只在写盘成功后发布新索引；无索引变化时跳过写盘。 */
-    private void commit(MetadataIndex next, long precomputedValidatedSize) throws IOException {
-        int preGcMetadataCount = next.getAllMetadata().size();
-        gcIndex(next);
-        if (next.sameContents(metadataIndex)) {
-            return;
-        }
-        long validatedSize = next.getAllMetadata().size() == preGcMetadataCount ? precomputedValidatedSize : -1L;
-        try (var ignored = indexStore.prevalidated(next, validatedSize)) {
-            indexStore.save(next);
-        }
-        metadataIndex = next.freeze();
     }
 
     /** 按当前已提交索引重试 Blob GC；不写索引，失败文件留待下次重试。 */
@@ -501,54 +525,73 @@ public class SnapshotStore {
         return result;
     }
 
-    // ──────────────────────────────────────────────
-    // Internal GC helpers
-    // ──────────────────────────────────────────────
-
-    /** 在待提交副本中删除所有不再被存活快照引用的 metadata。 */
-    private static void gcIndex(MetadataIndex index) {
-        Set<String> activeMetadataHashes = new HashSet<>();
-
-        for (SnapshotManifest sn : index.getSnapshots()) {
-            activeMetadataHashes.addAll(index.getEntryHashes(sn.getEpochSeconds()));
+    /**
+     * 独立只读全量完整性校验：在目录锁保护下绕过进程内缓存，
+     * 端到端校验文件头、热帧、冷帧与文件尾。
+     */
+    public void verifyIndex() throws IOException {
+        directoryLock.lock(this, lockTimeoutMillis);
+        try {
+            verifyIndexPresenceOrEmptyBlobs();
+            indexStore.verifyFull();
+        } finally {
+            directoryLock.unlock();
         }
-
-        index.retainOnlyMetadata(activeMetadataHashes);
     }
 
     // ──────────────────────────────────────────────
-    // Reads (all from in-memory index)
+    // Reads (热查询零冷帧读盘，历史完整清单按需提取)
     // ──────────────────────────────────────────────
 
-    /** 返回按最新优先排列的全部快照 ID。 */
+    /** 返回按最新优先排列的全部快照 ID（直读热头，零冷帧读取）。 */
     public List<String> listSnapshots() {
-        List<String> ids = new ArrayList<>();
-        for (SnapshotManifest sn : metadataIndex.getSnapshots()) {
-            ids.add(sn.getSnapshotId());
+        List<SnapshotHeader> headers = metadataIndex.getSnapshotHeaders();
+        List<String> ids = new ArrayList<>(headers.size());
+        for (SnapshotHeader h : headers) {
+            ids.add(h.snapshotId());
         }
         return ids;
     }
 
-    /** 返回内存中的全部快照清单，顺序为最新优先。 */
-    public List<SnapshotManifest> loadAllSnapshots() {
-        return new ArrayList<>(metadataIndex.getSnapshots());
+    /** 返回按最新优先排列的全部不可变快照头（零冷帧读取、零拷贝）。 */
+    public List<SnapshotHeader> listSnapshotHeaders() {
+        return metadataIndex.getSnapshotHeaders();
     }
 
-    /** 按 Epoch 秒返回内存中的快照清单。 */
-    public SnapshotManifest loadSnapshot(long epochSeconds) {
-        return metadataIndex.loadSnapshot(epochSeconds);
+    /** 按 Epoch 秒直查不可变快照头（零冷帧读取）。 */
+    public SnapshotHeader findSnapshotHeader(long epochSeconds) {
+        return metadataIndex.findHeader(epochSeconds);
     }
 
-    /** 返回最新快照清单；仓库为空时返回 {@code null}。 */
+    /** 返回内存中的全部快照清单，顺序为最新优先（按需拼装冷元数据；列表/统计等请使用热头接口）。 */
+    public List<SnapshotManifest> loadAllSnapshots() throws IOException {
+        List<SnapshotHeader> headers = metadataIndex.getSnapshotHeaders();
+        List<SnapshotManifest> result = new ArrayList<>(headers.size());
+        for (SnapshotHeader h : headers) {
+            SnapshotManifest m = loadSnapshot(h.epochSeconds());
+            if (m != null) result.add(m);
+        }
+        return result;
+    }
+
+    /**
+     * 按 Epoch 秒返回完整快照清单。
+     * 最新快照直接由热缓存构建；历史快照按需校验盘上头三元组并流式读取冷帧后立即释放临时内存。
+     */
+    public SnapshotManifest loadSnapshot(long epochSeconds) throws IOException {
+        MetadataIndex current = metadataIndex;
+        int idx = current.findSnapshotIndex(epochSeconds);
+        if (idx < 0) return null;
+        if (idx == 0) return current.materializeLatestSnapshot();
+        return indexStore.loadHistoricalSnapshot(current, epochSeconds);
+    }
+
+    /** 返回最新快照清单；仓库为空时返回 {@code null}（直读热缓存，零磁盘 I/O）。 */
     public SnapshotManifest loadLatestSnapshot() {
-        return metadataIndex.loadLatestSnapshot();
+        return metadataIndex.materializeLatestSnapshot();
     }
 
-    // ──────────────────────────────────────────────
-    // Index access
-    // ──────────────────────────────────────────────
-
-    /** 返回当前已提交的只读稳定索引；长期使用者应在每次查询时重新获取。 */
+    /** 返回当前已提交的只读稳定热索引；长期使用者应在每次查询时重新获取。 */
     public MetadataIndex getIndex() {
         return metadataIndex;
     }

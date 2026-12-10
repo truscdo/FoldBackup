@@ -1,5 +1,6 @@
 package io.github.truscdo.foldbackup.core.cleanup;
 
+import io.github.truscdo.foldbackup.core.store.MetadataIndex;
 import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 import io.github.truscdo.foldbackup.core.store.SnapshotReclamationEstimator;
 
@@ -41,6 +42,40 @@ public final class SnapshotCleanupPlanner {
     public static Plan plan(List<SnapshotManifest> snapshots, long currentBytes,
                             long requiredReclaimedBytes) {
         return plan(snapshots, currentBytes, requiredReclaimedBytes, 0, 0, 0);
+    }
+
+    /** 基于冻结热核索引规划清理（零清单物化、全程原始数组分析）。 */
+    public static Plan plan(MetadataIndex index, long currentBytes,
+                            long capacityDeficit, long freeSpaceDeficit,
+                            long nowSeconds, long maxAgeDays) {
+        if (capacityDeficit < 0 || freeSpaceDeficit < 0 || maxAgeDays < 0)
+            throw new IllegalArgumentException("Limits must be nonnegative");
+        if (currentBytes < 0)
+            throw new IllegalArgumentException("Byte counts must be nonnegative");
+        long cutoff = maxAgeDays == 0 ? Long.MIN_VALUE
+                : Math.subtractExact(nowSeconds, Math.multiplyExact(maxAgeDays, 86400L));
+        long requiredReclaimedBytes = Math.max(capacityDeficit, freeSpaceDeficit);
+
+        var analysis = SnapshotReclamationEstimator.analyze(index, 0L);
+        long referencedBytes = analysis.summary().deduplicatedBlobBytes();
+        if (referencedBytes > currentBytes)
+            throw new IllegalArgumentException("Referenced blobs exceed current repository size");
+
+        List<Deletion> deletions = new ArrayList<>();
+        long reclaimed = 0;
+        for (SnapshotReclamationEstimator.DeletionEstimate estimate : analysis.deletionChain()) {
+            boolean expired = maxAgeDays > 0 && estimate.epochSeconds() < cutoff;
+            if (!expired && reclaimed >= requiredReclaimedBytes) break;
+            Set<Reason> reasons = EnumSet.noneOf(Reason.class);
+            if (expired) reasons.add(Reason.AGE);
+            if (reclaimed < capacityDeficit) reasons.add(Reason.CAPACITY);
+            if (reclaimed < freeSpaceDeficit) reasons.add(Reason.FREE_SPACE);
+            deletions.add(new Deletion(estimate.epochSeconds(), estimate.snapshotId(), reasons,
+                    estimate.reclaimedBytes(), estimate.cumulativeReclaimedBytes()));
+            reclaimed = estimate.cumulativeReclaimedBytes();
+        }
+        return new Plan(deletions, reclaimed, currentBytes - reclaimed,
+                reclaimed >= requiredReclaimedBytes);
     }
 
     /** 时间为 epoch 秒；0 天关闭年龄规则，空间缺口取最大值而非相加。 */

@@ -64,6 +64,7 @@ class ArchiveCreatorRecompressTest {
 
     private SnapshotManifest backup(Path world, Path backupRoot, String id, long time) throws IOException {
         var snapshotManager = new SnapshotStore(backupRoot);
+        snapshotManager.ensureInitialized();
         var blobStore = new BlobStore(backupRoot, 6);
         var processor = new RegionProcessor(snapshotManager::getIndex, blobStore, 6);
         ScanResult result = processor.scanWorld(world, null, null);

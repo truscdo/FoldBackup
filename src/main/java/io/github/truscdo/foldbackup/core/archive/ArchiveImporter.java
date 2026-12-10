@@ -214,6 +214,8 @@ public class ArchiveImporter {
 
     private String importPlan(ArchiveRestorePlan plan, ArchiveSnapshot meta, boolean merged,
             SnapshotStore snapshots, BlobStore blobs, ProgressTracker progress) throws IOException {
+        // 统一空库占位：写入任何物理副本前先落盘 0 快照空 v2 index.db，防止中途崩溃触发缺失保护
+        snapshots.ensureInitialized();
         progress.stage("Importing regions", plan.regions.size());
         List<RegionEntry> regions = merged
                 ? importMergedRegions(plan, blobs, progress)

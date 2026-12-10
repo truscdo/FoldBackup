@@ -155,6 +155,7 @@ class BootstrapTuiChainIT {
                 Files.writeString(world.resolve("level.dat"), "archive round trip");
                 Path snapshots = tmp.resolve("snapshots");
                 var store = new io.github.truscdo.foldbackup.core.store.SnapshotStore(snapshots);
+                store.ensureInitialized();
                 var blobs = new io.github.truscdo.foldbackup.core.store.BlobStore(snapshots, 6);
                 var scan = new io.github.truscdo.foldbackup.core.backup.RegionProcessor(store::getIndex, blobs, 6)
                         .scanWorld(world, null, null);

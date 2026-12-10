@@ -1,6 +1,7 @@
 package io.github.truscdo.foldbackup.mod.command;
 
 import io.github.truscdo.foldbackup.core.store.BlobStore;
+import io.github.truscdo.foldbackup.core.store.SnapshotHeader;
 import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 import io.github.truscdo.foldbackup.core.store.SnapshotStore;
 import io.github.truscdo.foldbackup.mod.FoldBackupMod;
@@ -89,6 +90,24 @@ public final class BackendGuard {
      */
     static Long resolveEpoch(CommandSourceStack source, FoldBackupMod mod, SnapshotStore store, String id) {
         return resolveEpoch(store, id, reporterFor(source, mod));
+    }
+
+    /**
+     * 校验快照 ID、解析 epoch 并从常驻热索引查询不可变快照头（零冷帧读盘）。
+     *
+     * @return 非空的快照头；格式无效或找不到时已通过 {@code reporter} 报告并返回 {@code null}
+     */
+    public static SnapshotHeader requireSnapshotHeader(SnapshotStore store, String id, FailureReporter reporter) {
+        Long epochSeconds = resolveEpoch(store, id, reporter);
+        if (epochSeconds == null) {
+            return null;
+        }
+        SnapshotHeader header = store.findSnapshotHeader(epochSeconds);
+        if (header == null) {
+            reporter.report("foldbackup.command.info.not_found", id);
+            return null;
+        }
+        return header;
     }
 
     /**

@@ -78,6 +78,7 @@ class ArchiveVerifierTest {
         Path storeDir = temp.resolve("store");
         var blobs = new BlobStore(storeDir, 1);
         var store = new SnapshotStore(storeDir);
+        store.ensureInitialized();
 
         long baseEpoch = 1_000L;
         long diffEpoch = 2_000L;
@@ -122,6 +123,7 @@ class ArchiveVerifierTest {
         Path storeDir = temp.resolve("store");
         var blobs = new BlobStore(storeDir, 1);
         var store = new SnapshotStore(storeDir);
+        store.ensureInitialized();
 
         long baseEpoch = 1_000L;
         long diff1Epoch = 2_000L;

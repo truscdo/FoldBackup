@@ -1,6 +1,7 @@
 package io.github.truscdo.foldbackup.core.backup;
 
 import io.github.truscdo.foldbackup.core.cleanup.SnapshotCleanupPlanner;
+import io.github.truscdo.foldbackup.core.store.MetadataIndex;
 import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 import java.util.List;
 
@@ -33,6 +34,13 @@ public final class RetentionPolicy {
     public boolean hasLimits() { return maxSizeBytes > 0 || minFreeSpaceBytes > 0 || maxAgeDays > 0; }
     public long capacityDeficit(long bytes) { return maxSizeBytes == 0 ? 0 : Math.max(0, bytes - maxSizeBytes); }
     public long freeSpaceDeficit(long bytes) { return minFreeSpaceBytes == 0 ? 0 : Math.max(0, minFreeSpaceBytes - bytes); }
+
+    public SnapshotCleanupPlanner.Plan plan(MetadataIndex index,
+                                           long bytes, long freeBytes, long nowSeconds) {
+        return SnapshotCleanupPlanner.plan(index, bytes,
+                enabled ? capacityDeficit(bytes) : 0,
+                enabled ? freeSpaceDeficit(freeBytes) : 0, nowSeconds, enabled ? maxAgeDays : 0);
+    }
 
     public SnapshotCleanupPlanner.Plan plan(List<SnapshotManifest> snapshots,
                                            long bytes, long freeBytes, long nowSeconds) {

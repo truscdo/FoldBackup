@@ -1,6 +1,6 @@
 package io.github.truscdo.foldbackup.mod.command;
 
-import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
+import io.github.truscdo.foldbackup.core.store.SnapshotHeader;
 import io.github.truscdo.foldbackup.core.store.SnapshotStore;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
@@ -92,14 +92,14 @@ public class SnapshotIdSuggestions {
                 tokenBuilder.suggest(DRY_RUN_FLAG);
                 count++;
             }
-            for (SnapshotManifest snapshot : snapshotManager.loadAllSnapshots()) {
+            for (SnapshotHeader snapshot : snapshotManager.listSnapshotHeaders()) {
                 if (count >= MAX_SUGGESTIONS) {
                     break;
                 }
-                if (snapshot.isPinned()) {
+                if (snapshot.pinned()) {
                     continue;
                 }
-                String id = snapshot.getSnapshotId();
+                String id = snapshot.snapshotId();
                 String idLower = id.toLowerCase(Locale.ROOT);
                 if (usedIds.contains(idLower)) {
                     continue;

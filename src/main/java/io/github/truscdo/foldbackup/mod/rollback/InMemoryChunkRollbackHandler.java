@@ -108,13 +108,13 @@ public class InMemoryChunkRollbackHandler {
 
         // ── 步骤 5：确认目标区块在快照中存在 ──
         ChunkData snapshotChunkData = resolved.chunk();
-        String snapshotId = resolved.manifest().getSnapshotId();
+        String snapshotId = resolved.snapshotId();
         if (snapshotChunkData == null) {
             return failure("foldbackup.rollback.failure.chunk_empty", chunkX, chunkZ, snapshotId);
         }
 
         if (scope == RollbackScope.ENTITIES) {
-            return rollbackEntitiesOnly(level, chunkPos, chunkX, chunkZ, resolved.manifest(), snapshotId);
+            return rollbackEntitiesOnly(level, chunkPos, chunkX, chunkZ, resolved, snapshotId);
         }
 
         CompoundTag chunkNbt;
@@ -128,7 +128,7 @@ public class InMemoryChunkRollbackHandler {
         EntityRollbackBridge.Prepared entities = null;
         if (scope.includesEntities()) {
             try {
-                var entitySnapshot = ChunkRollbackSupport.recoverEntities(resolved.manifest(), blobStore,
+                var entitySnapshot = ChunkRollbackSupport.recoverEntities(resolved, blobStore,
                         chunkX, chunkZ, DimensionPath.forLevel(level));
                 entities = new EntityRollbackBridge().prepare(level, chunkPos, entitySnapshot);
             } catch (Exception e) {
@@ -187,10 +187,10 @@ public class InMemoryChunkRollbackHandler {
     }
 
     private RollbackOutcome rollbackEntitiesOnly(ServerLevel level, ChunkPos chunkPos, int chunkX, int chunkZ,
-            io.github.truscdo.foldbackup.core.store.SnapshotManifest manifest, String snapshotId) {
+            ChunkRollbackSupport.ResolvedSnapshot resolved, String snapshotId) {
         EntityRollbackBridge.Prepared entities;
         try {
-            var entitySnapshot = ChunkRollbackSupport.recoverEntities(manifest, blobStore,
+            var entitySnapshot = ChunkRollbackSupport.recoverEntities(resolved, blobStore,
                     chunkX, chunkZ, DimensionPath.forLevel(level));
             entities = new EntityRollbackBridge().prepare(level, chunkPos, entitySnapshot);
         } catch (Exception e) {

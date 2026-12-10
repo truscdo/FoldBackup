@@ -349,7 +349,13 @@ public class BackupTui {
 
     private RestoreInteraction.Flow exportDirectory(
             StoreContext store, BackupExporter.SnapshotInfo selected, Path outputPath) {
-        SnapshotManifest manifest = store.snapshotManager().loadSnapshot(selected.epochSeconds);
+        SnapshotManifest manifest;
+        try {
+            manifest = store.snapshotManager().loadSnapshot(selected.epochSeconds);
+        } catch (IOException e) {
+            System.err.println("Export failed: " + e.getMessage() + "\n");
+            return RestoreInteraction.Flow.CANCEL;
+        }
         if (manifest == null) {
             System.err.println("Snapshot not found: " + selected.id + "\n");
             return RestoreInteraction.Flow.CANCEL;

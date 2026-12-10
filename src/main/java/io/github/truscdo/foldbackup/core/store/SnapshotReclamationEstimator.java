@@ -3,7 +3,7 @@ package io.github.truscdo.foldbackup.core.store;
 import java.util.*;
 
 /**
- * Estimates snapshot space usage and blob reclamation from in-memory manifest metadata
+ * Estimates snapshot space usage and blob reclamation from in-memory metadata
  * without scanning {@code blobs/}.
  */
 public final class SnapshotReclamationEstimator {
@@ -56,13 +56,35 @@ public final class SnapshotReclamationEstimator {
 
     /** Full-repository reference ledger and precomputed space metrics. */
     public static final class RepositorySpaceAnalysis {
+        // 轻量热索引支持（零 HashMap / Set<String> 物化）
+        private final MetadataIndex hotIndex;
+        private final int[] primitiveTotalRefs;
+
+        // 兼容旧 List<SnapshotManifest> 重载的字段
         private final Map<Long, SnapshotManifest> snapshotsByEpoch;
         private final Map<Long, Set<String>> pathsByEpoch;
         private final Map<String, Long> blobSizes;
         private final Map<String, Integer> totalRefs;
+
         private final Map<Long, SnapshotSpace> spacesByEpoch;
         private final List<DeletionEstimate> deletionChain;
         private final RepositorySpaceSummary summary;
+
+        private RepositorySpaceAnalysis(MetadataIndex hotIndex,
+                                        int[] primitiveTotalRefs,
+                                        Map<Long, SnapshotSpace> spacesByEpoch,
+                                        List<DeletionEstimate> deletionChain,
+                                        RepositorySpaceSummary summary) {
+            this.hotIndex = hotIndex;
+            this.primitiveTotalRefs = primitiveTotalRefs;
+            this.snapshotsByEpoch = null;
+            this.pathsByEpoch = null;
+            this.blobSizes = null;
+            this.totalRefs = null;
+            this.spacesByEpoch = Map.copyOf(spacesByEpoch);
+            this.deletionChain = List.copyOf(deletionChain);
+            this.summary = summary;
+        }
 
         private RepositorySpaceAnalysis(Map<Long, SnapshotManifest> snapshotsByEpoch,
                                         Map<Long, Set<String>> pathsByEpoch,
@@ -71,6 +93,8 @@ public final class SnapshotReclamationEstimator {
                                         Map<Long, SnapshotSpace> spacesByEpoch,
                                         List<DeletionEstimate> deletionChain,
                                         RepositorySpaceSummary summary) {
+            this.hotIndex = null;
+            this.primitiveTotalRefs = null;
             this.snapshotsByEpoch = snapshotsByEpoch;
             this.pathsByEpoch = pathsByEpoch;
             this.blobSizes = blobSizes;
@@ -106,6 +130,27 @@ public final class SnapshotReclamationEstimator {
             Set<Long> uniqueEpochs = new LinkedHashSet<>(targetEpochs);
             List<SnapshotDeletionItem> items = new ArrayList<>(uniqueEpochs.size());
             long individualUniqueSum = 0L;
+
+            if (hotIndex != null) {
+                for (long epoch : uniqueEpochs) {
+                    SnapshotHeader header = hotIndex.findHeader(epoch);
+                    SnapshotSpace space = spacesByEpoch.get(epoch);
+                    if (header == null || space == null) {
+                        throw new IllegalArgumentException("Unknown snapshot epoch: " + epoch);
+                    }
+                    int regions = header.summary().regionsTotal();
+                    int files = header.summary().extraFilesTotal();
+                    items.add(new SnapshotDeletionItem(epoch, header.snapshotId(), regions, files, space.uniqueBytes()));
+                    individualUniqueSum = Math.addExact(individualUniqueSum, space.uniqueBytes());
+                }
+                long totalReclaim = computeSubsetReclaimPrimitive(uniqueEpochs, hotIndex, primitiveTotalRefs);
+                long sharedOnlyAmongSelected = Math.subtractExact(totalReclaim, individualUniqueSum);
+                long before = summary.storedBytes();
+                long after = Math.max(0L, before - totalReclaim);
+                return new SubsetDeletionEstimate(items, individualUniqueSum, sharedOnlyAmongSelected,
+                        totalReclaim, before, after);
+            }
+
             for (long epoch : uniqueEpochs) {
                 SnapshotManifest manifest = snapshotsByEpoch.get(epoch);
                 SnapshotSpace space = spacesByEpoch.get(epoch);
@@ -131,6 +176,178 @@ public final class SnapshotReclamationEstimator {
                     totalReclaim, before, after);
         }
     }
+
+    // ──────────────────────────────────────────────
+    // 轻量化热核分析（基于冻结 MetadataIndex + 原始整型数组）
+    // ──────────────────────────────────────────────
+
+    public static RepositorySpaceAnalysis analyze(MetadataIndex index) {
+        return analyze(index, 0L);
+    }
+
+    /**
+     * 基于冻结热核 {@link MetadataIndex} 与原始整型数组执行全库空间分析，全程零清单物化、零冷帧读取。
+     * 仅统计存活快照引用的物理副本（绝不误算悬空池项）。
+     */
+    public static RepositorySpaceAnalysis analyze(MetadataIndex index, long indexBytes) {
+        Objects.requireNonNull(index, "index");
+        if (indexBytes < 0L) {
+            throw new IllegalArgumentException("indexBytes must be nonnegative");
+        }
+        int snapCount = index.snapshotCount();
+        int blobCount = index.blobCount();
+        int[] totalRefs = new int[blobCount];
+        int[] seenMark = new int[blobCount];
+        int mark = 0;
+
+        List<Long> pinnedEpochs = new ArrayList<>();
+        long logicalBytes = 0L;
+
+        // MetadataIndex 内快照严格按 epoch 降序（最新在 0，最旧在 snapCount - 1）
+        for (int s = snapCount - 1; s >= 0; s--) {
+            MetadataIndex.HotSnapshot snap = index.snapshotAt(s);
+            SnapshotHeader header = snap.header();
+            if (header.pinned()) {
+                pinnedEpochs.add(header.epochSeconds());
+            }
+            logicalBytes = Math.addExact(logicalBytes, header.summary().totalCompressedBytes());
+
+            mark++;
+            int[] mappings = snap.mappingIds();
+            for (int m : mappings) {
+                int blobId = index.mappingBlobId(m);
+                if (seenMark[blobId] != mark) {
+                    seenMark[blobId] = mark;
+                    totalRefs[blobId]++;
+                }
+            }
+        }
+
+        // Algorithm 2: 最旧优先删除链（s = snapCount - 1 .. 0）
+        int[] simRefs = totalRefs.clone();
+        List<DeletionEstimate> chain = new ArrayList<>(snapCount);
+        Map<Long, Long> reclaimByEpoch = new HashMap<>(Math.max(4, snapCount * 2));
+        long cumulativeReclaimed = 0L;
+        for (int s = snapCount - 1; s >= 0; s--) {
+            MetadataIndex.HotSnapshot snap = index.snapshotAt(s);
+            SnapshotHeader header = snap.header();
+            if (header.pinned()) {
+                continue;
+            }
+            long step = 0L;
+            mark++;
+            for (int m : snap.mappingIds()) {
+                int blobId = index.mappingBlobId(m);
+                if (seenMark[blobId] != mark) {
+                    seenMark[blobId] = mark;
+                    if (--simRefs[blobId] == 0) {
+                        step = Math.addExact(step, index.blobCompressedSize(blobId));
+                    }
+                }
+            }
+            cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
+            chain.add(new DeletionEstimate(header.epochSeconds(), header.snapshotId(), step, cumulativeReclaimed));
+            reclaimByEpoch.put(header.epochSeconds(), cumulativeReclaimed);
+        }
+
+        // 每快照 Unique / Shared / Reclaim
+        Map<Long, SnapshotSpace> spacesByEpoch = new HashMap<>(Math.max(4, snapCount * 2));
+        long totalUniqueBytes = 0L;
+        for (int s = 0; s < snapCount; s++) {
+            MetadataIndex.HotSnapshot snap = index.snapshotAt(s);
+            SnapshotHeader header = snap.header();
+            long unique = 0L;
+            long shared = 0L;
+            mark++;
+            for (int m : snap.mappingIds()) {
+                int blobId = index.mappingBlobId(m);
+                if (seenMark[blobId] != mark) {
+                    seenMark[blobId] = mark;
+                    long size = index.blobCompressedSize(blobId);
+                    if (totalRefs[blobId] == 1) {
+                        unique = Math.addExact(unique, size);
+                    } else {
+                        shared = Math.addExact(shared, size);
+                    }
+                }
+            }
+            totalUniqueBytes = Math.addExact(totalUniqueBytes, unique);
+            long reclaim = header.pinned() ? 0L : reclaimByEpoch.getOrDefault(header.epochSeconds(), 0L);
+            spacesByEpoch.put(header.epochSeconds(), new SnapshotSpace(
+                    header.epochSeconds(), header.snapshotId(), unique, shared, reclaim, header.pinned()));
+        }
+
+        // 仓库级统计：仅计算 totalRefs[b] > 0 的存活物理副本
+        long deduplicatedBlobBytes = 0L;
+        long totalSharedBytes = 0L;
+        long globalSharedBytes = 0L;
+        for (int b = 0; b < blobCount; b++) {
+            int ref = totalRefs[b];
+            if (ref <= 0) continue;
+            long size = index.blobCompressedSize(b);
+            deduplicatedBlobBytes = Math.addExact(deduplicatedBlobBytes, size);
+            if (ref >= 2) {
+                totalSharedBytes = Math.addExact(totalSharedBytes, size);
+                if (snapCount >= 2 && ref == snapCount) {
+                    globalSharedBytes = Math.addExact(globalSharedBytes, size);
+                }
+            }
+        }
+        long partialSharedBytes = Math.subtractExact(totalSharedBytes, globalSharedBytes);
+
+        long pinnedHeldBytes = pinnedEpochs.isEmpty()
+                ? 0L
+                : computeSubsetReclaimPrimitive(pinnedEpochs, index, totalRefs);
+
+        RepositorySpaceSummary summary = new RepositorySpaceSummary(
+                deduplicatedBlobBytes, indexBytes, totalUniqueBytes, totalSharedBytes,
+                globalSharedBytes, partialSharedBytes, logicalBytes,
+                pinnedEpochs.size(), pinnedHeldBytes);
+
+        return new RepositorySpaceAnalysis(index, totalRefs, spacesByEpoch, chain, summary);
+    }
+
+    public static SubsetDeletionEstimate estimateSubsetDeletion(MetadataIndex index,
+                                                                Collection<Long> targetEpochs,
+                                                                long indexBytes) {
+        return analyze(index, indexBytes).estimateDeletion(targetEpochs);
+    }
+
+    public static List<DeletionEstimate> evaluateDeletionChain(MetadataIndex index) {
+        return analyze(index, 0L).deletionChain();
+    }
+
+    private static long computeSubsetReclaimPrimitive(Collection<Long> subsetEpochs,
+                                                      MetadataIndex index,
+                                                      int[] totalRefs) {
+        int blobCount = index.blobCount();
+        int[] subsetRefs = new int[blobCount];
+        int[] seenMark = new int[blobCount];
+        int mark = 0;
+        for (long epoch : subsetEpochs) {
+            int idx = index.findSnapshotIndex(epoch);
+            if (idx < 0) continue;
+            mark++;
+            for (int m : index.snapshotAt(idx).mappingIds()) {
+                int b = index.mappingBlobId(m);
+                if (seenMark[b] != mark) {
+                    seenMark[b] = mark;
+                    subsetRefs[b]++;
+                }
+            }
+        }
+        long reclaimed = 0L;
+        for (int b = 0; b < blobCount; b++) {
+            if (subsetRefs[b] > 0 && subsetRefs[b] == totalRefs[b]) {
+                reclaimed = Math.addExact(reclaimed, index.blobCompressedSize(b));
+            }
+        }
+        return reclaimed;
+    }
+
+    // ──────────────────────────────────────────────
+    // 兼容基于 List<SnapshotManifest> 的纯内存分析重载
+    // ──────────────────────────────────────────────
 
     /**
      * Analyzes all surviving snapshots in the repository using in-memory manifest metadata only.

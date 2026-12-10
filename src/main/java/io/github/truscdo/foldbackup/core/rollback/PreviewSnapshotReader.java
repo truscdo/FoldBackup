@@ -22,13 +22,13 @@ public final class PreviewSnapshotReader {
             byte[] blocks = chunk.getRawChunk();
             ChunkRollbackSupport.ResolvedEntitySnapshot entities;
             try {
-                entities = ChunkRollbackSupport.resolveEntities(resolved.manifest(), blobs, x, z, dimension);
+                entities = ChunkRollbackSupport.resolveEntities(resolved, blobs, x, z, dimension);
             } catch (Exception e) {
-                return new Snapshot(resolved.manifest().getEpochSeconds(), resolved.manifest().getSnapshotId(),
+                return new Snapshot(resolved.epochSeconds(), resolved.snapshotId(),
                         blocks, null,
                         "历史实体读取失败: " + e.getMessage());
             }
-            return new Snapshot(resolved.manifest().getEpochSeconds(), resolved.manifest().getSnapshotId(),
+            return new Snapshot(resolved.epochSeconds(), resolved.snapshotId(),
                     blocks, entities, null);
         }
     }

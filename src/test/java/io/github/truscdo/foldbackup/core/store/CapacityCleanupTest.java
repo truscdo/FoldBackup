@@ -17,32 +17,48 @@ class CapacityCleanupTest {
     private static final String MIDDLE = "S-20260902_000000";
     private static final String NEW = "S-20260903_000000";
 
-    private SnapshotManifest snapshot(String id, long time, String path) throws IOException {
+    private static String hexFor(String name) {
+        return io.github.truscdo.foldbackup.core.HashUtil.xxHash128Hex(
+                name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private SnapshotManifest snapshot(String id, long time, String blobName) throws IOException {
+        String hash = hexFor(blobName);
+        String relPath = "blobs/" + hash.substring(0, 2) + "/" + hash + ".zst";
         var sn = new SnapshotManifest(id, time, "world");
-        sn.addExtraFile(new FileEntry("level.dat", "a".repeat(32), path, Files.size(root.resolve(path)), 1));
+        sn.addExtraFile(new FileEntry("level.dat", hash, relPath, Files.size(root.resolve(relPath)), 1));
         return sn;
     }
 
     private String blob(String name, int size) throws IOException {
-        Files.createDirectories(root.resolve("blobs"));
-        Files.write(root.resolve("blobs/" + name), new byte[size]);
-        return "blobs/" + name;
+        String hash = hexFor(name);
+        String relPath = "blobs/" + hash.substring(0, 2) + "/" + hash + ".zst";
+        Path file = root.resolve(relPath);
+        Files.createDirectories(file.getParent());
+        Files.write(file, new byte[size]);
+        return relPath;
     }
 
     @Test void stagedNewReferencePreservesSharedBlobAndCommitsBatchOnce() throws Exception {
         class CountingIndex extends IndexStore {
             int saves;
             CountingIndex() { super(root.resolve("index.db")); }
-            @Override public void save(MetadataIndex index) throws IOException { saves++; super.save(index); }
+            @Override MetadataIndex commitV2(
+                    MetadataIndex newHot, IndexV2Format.EncodedFrame hotFrame,
+                    ColdSource coldSource, long prevGeneration, boolean verifySelfBeforeRename) throws IOException {
+                saves++;
+                return super.commitV2(newHot, hotFrame, coldSource, prevGeneration, verifySelfBeforeRename);
+            }
         }
         var disk = new CountingIndex();
         var store = new SnapshotStore(root, disk);
+        store.ensureInitialized();
         String shared = blob("shared", 8192);
-        store.saveSnapshot(snapshot(OLD, 1, shared));
+        store.saveSnapshot(snapshot(OLD, 1, "shared"));
         String unique = blob("unique", 8192);
-        store.saveSnapshot(snapshot(MIDDLE, 2, unique));
+        store.saveSnapshot(snapshot(MIDDLE, 2, "unique"));
         int before = disk.saves;
-        store.saveSnapshot(snapshot(NEW, 3, shared), new RetentionPolicy().setMaxSizeBytes(10000));
+        store.saveSnapshot(snapshot(NEW, 3, "shared"), new RetentionPolicy().setMaxSizeBytes(10000));
         assertEquals(before + 1, disk.saves);
         assertEquals(List.of(NEW), store.listSnapshots());
         assertTrue(Files.exists(root.resolve(shared)));
@@ -55,8 +71,10 @@ class CapacityCleanupTest {
 
     @Test void prepareBackupDoesNotCleanOrPruneBeforeScanning() throws Exception {
         var store = new SnapshotStore(root);
-        store.saveSnapshot(snapshot(OLD, 1, blob("live", 10)));
-        blob("orphan.wip", 20000);
+        store.ensureInitialized();
+        blob("live", 10);
+        store.saveSnapshot(snapshot(OLD, 1, "live"));
+        Files.write(root.resolve("blobs/orphan.wip"), new byte[20000]);
         Files.write(root.resolve("index.db.tmp"), new byte[20000]);
         Files.write(root.resolve("unmanaged.wip"), new byte[30000]);
         store.prepareBackup();
@@ -68,27 +86,32 @@ class CapacityCleanupTest {
 
     @Test void disabledCleanupKeepsHistoryDespiteLimits() throws Exception {
         var store = new SnapshotStore(root);
-        store.saveSnapshot(snapshot(OLD, 1, blob("live", 10)));
+        store.ensureInitialized();
+        blob("live", 10);
+        store.saveSnapshot(snapshot(OLD, 1, "live"));
         store.prepareBackup();
         assertEquals(List.of(OLD), store.listSnapshots());
     }
 
     @Test void prepareBackupDoesNotApplyRetentionBeforeScanning() throws Exception {
         var store = new SnapshotStore(root);
-        store.saveSnapshot(snapshot(OLD, 1, blob("live", 10)));
+        store.ensureInitialized();
+        String live = blob("live", 10);
+        store.saveSnapshot(snapshot(OLD, 1, "live"));
         store.prepareBackup();
         assertEquals(List.of(OLD), store.listSnapshots());
-        assertTrue(Files.exists(root.resolve("blobs/live")));
+        assertTrue(Files.exists(root.resolve(live)));
     }
 
     @Test void cannotFitNewSnapshotLeavesCommittedIndexAndBlobsIntact() throws Exception {
         var store = new SnapshotStore(root);
+        store.ensureInitialized();
         String old = blob("old", 8192);
-        store.saveSnapshot(snapshot(OLD, 1, old));
+        store.saveSnapshot(snapshot(OLD, 1, "old"));
         byte[] index = Files.readAllBytes(root.resolve("index.db"));
         String fresh = blob("new", 8192);
         IOException error = assertThrows(IOException.class, () -> store.saveSnapshot(
-                snapshot(NEW, 2, fresh), new RetentionPolicy().setMaxSizeBytes(100)));
+                snapshot(NEW, 2, "new"), new RetentionPolicy().setMaxSizeBytes(100)));
         assertTrue(error.getMessage().contains("new snapshot cannot fit"));
         assertArrayEquals(index, Files.readAllBytes(root.resolve("index.db")));
         assertEquals(List.of(OLD), store.listSnapshots());
@@ -107,11 +130,12 @@ class CapacityCleanupTest {
         }
         var gc = new FailingGc();
         var store = new SnapshotStore(root, new IndexStore(root.resolve("index.db")), gc);
+        store.ensureInitialized();
         String old = blob("old", 8192);
-        store.saveSnapshot(snapshot(OLD, 1, old));
+        store.saveSnapshot(snapshot(OLD, 1, "old"));
         String fresh = blob("new", 128);
         var error = assertThrows(SnapshotStore.CommittedCleanupException.class, () -> store.saveSnapshot(
-                snapshot(NEW, System.currentTimeMillis() / 1000L, fresh), new RetentionPolicy().setMaxAgeDays(1)));
+                snapshot(NEW, System.currentTimeMillis() / 1000L, "new"), new RetentionPolicy().setMaxAgeDays(1)));
         assertEquals(NEW, error.snapshotId());
         assertEquals(List.of(NEW), new SnapshotStore(root).listSnapshots());
         assertTrue(Files.exists(root.resolve(old)));
@@ -139,7 +163,9 @@ class CapacityCleanupTest {
         }
         var gc = new CountingGc();
         var store = new SnapshotStore(root, new IndexStore(root.resolve("index.db")), gc);
-        store.saveSnapshot(snapshot(OLD, 1, blob("live", 10)));
+        store.ensureInitialized();
+        blob("live", 10);
+        store.saveSnapshot(snapshot(OLD, 1, "live"));
         int scansBefore = gc.scans;
         store.prepareBackup();
         assertEquals(scansBefore, gc.scans);
@@ -148,18 +174,21 @@ class CapacityCleanupTest {
 
     @Test void referencedMissingFileAndUnreadableIndexSizeFailRatherThanAssumeZero() throws Exception {
         var store = new SnapshotStore(root);
-        store.saveSnapshot(snapshot(OLD, 1, blob("live", 10)));
-        Files.delete(root.resolve("blobs/live"));
+        store.ensureInitialized();
+        String live = blob("live", 10);
+        store.saveSnapshot(snapshot(OLD, 1, "live"));
+        Files.delete(root.resolve(live));
         store.prepareBackup();
         assertEquals(List.of(OLD), store.listSnapshots());
-        assertThrows(IOException.class, () -> RepositoryUsage.read(root, store.loadAllSnapshots()));
+        assertThrows(IOException.class, () -> RepositoryUsage.read(root, store.getIndex()));
         blob("live", 10);
         Files.createDirectory(root.resolve("index.db.tmp"));
-        assertThrows(IOException.class, () -> RepositoryUsage.read(root, store.loadAllSnapshots()));
+        assertThrows(IOException.class, () -> RepositoryUsage.read(root, store.getIndex()));
     }
 
     @Test void postCommitCleanupRefreshesDedupAndNewFilesRemainRestorable() throws Exception {
         var store = new SnapshotStore(root);
+        store.ensureInitialized();
         var blobs = new BlobStore(root, 6);
         Path world = Files.createDirectory(root.resolve("world"));
         byte[] content = "same world content".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -180,14 +209,18 @@ class CapacityCleanupTest {
         class FailingIndex extends IndexStore {
             boolean fail;
             FailingIndex() { super(root.resolve("index.db")); }
-            @Override public void save(MetadataIndex index) throws IOException {
-                if (fail && index.snapshotCount() > 0) throw new IOException("injected commit failure");
-                super.save(index);
+            @Override MetadataIndex commitV2(
+                    MetadataIndex newHot, IndexV2Format.EncodedFrame hotFrame,
+                    ColdSource coldSource, long prevGeneration, boolean verifySelfBeforeRename) throws IOException {
+                if (fail && newHot.snapshotCount() > 0) throw new IOException("injected commit failure");
+                return super.commitV2(newHot, hotFrame, coldSource, prevGeneration, verifySelfBeforeRename);
             }
         }
         var disk = new FailingIndex();
         var store = new SnapshotStore(root, disk);
-        store.saveSnapshot(snapshot(OLD, 1, blob("old", 10)));
+        store.ensureInitialized();
+        String oldBlob = blob("old", 10);
+        store.saveSnapshot(snapshot(OLD, 1, "old"));
         Path world = Files.createDirectory(root.resolve("world"));
         Files.writeString(world.resolve("level.dat"), "new content");
         disk.fail = true;
@@ -197,49 +230,58 @@ class CapacityCleanupTest {
         assertThrows(IOException.class, () -> coordinator.runBackup(
                 new TaskRegistry().startTask(TaskType.BACKUP).setRunning()));
         assertEquals(List.of(OLD), new SnapshotStore(root).listSnapshots());
-        assertTrue(Files.exists(root.resolve("blobs/old")));
+        assertTrue(Files.exists(root.resolve(oldBlob)));
         var gc = store.collectGarbageDetailed();
         assertEquals(1, gc.deletedFiles());
         assertTrue(gc.reclaimedBytes() > 0);
-        assertTrue(Files.exists(root.resolve("blobs/old")));
+        assertTrue(Files.exists(root.resolve(oldBlob)));
     }
 
     @Test void blobDirectoryWriteFailureAbortsInsteadOfCommittingPartialSnapshot() throws Exception {
         var store = new SnapshotStore(root);
+        store.ensureInitialized();
         Path world = Files.createDirectory(root.resolve("world"));
         Path file = world.resolve("level.dat");
         Files.writeString(file, "new content");
         String hash = io.github.truscdo.foldbackup.core.format.McaHasher.hashFile(file);
-        blob(hash.substring(0, 2), 1); // 文件挡住了本应创建的 blob 子目录。
+        Path blockingFile = root.resolve("blobs").resolve(hash.substring(0, 2));
+        Files.createDirectories(blockingFile.getParent());
+        Files.write(blockingFile, new byte[1]); // 文件挡住了本应创建的 blob 子目录。
         var coordinator = new BackupCoordinator(new BackupContext(world, "world", "test"), store,
                 new RegionProcessor(store::getIndex, new BlobStore(root, 6), 6),
                 new RetentionPolicy().setEnabled(false));
         var status = new TaskRegistry().startTask(TaskType.BACKUP).setRunning();
         assertThrows(IOException.class, () -> coordinator.runBackup(status));
         assertTrue(store.listSnapshots().isEmpty());
-        assertFalse(Files.exists(root.resolve("index.db")));
+        assertEquals(0L, Files.readAllBytes(root.resolve("index.db"))[4] == 2 ? 0L : 1L);
+        assertDoesNotThrow(store::verifyIndex);
         assertNull(status.artifactId());
     }
 
     @Test void serializedSizeMatchesCommittedBytes() throws Exception {
         var store = new SnapshotStore(root);
-        var sn = snapshot(OLD, 1, blob("live", 10));
+        store.ensureInitialized();
+        blob("live", 10);
+        var sn = snapshot(OLD, 1, "live");
         sn.setTags(List.of("手动", "manual"));
         sn.setMinecraftVersion("test");
         store.saveSnapshot(sn);
-        assertEquals(Files.size(root.resolve("index.db")), IndexStore.serializedSize(store.getIndex()));
+        long actualSize = Files.size(root.resolve("index.db"));
+        assertEquals(actualSize, store.getIndex().headerInfo().fileSize());
+        assertDoesNotThrow(store::verifyIndex);
     }
 
     @Test void staleTempIndexIsDiscardedBeforeRetentionAndDoesNotOverDeleteSnapshots() throws Exception {
         var store = new SnapshotStore(root);
+        store.ensureInitialized();
         String oldBlob = blob("old", 4000);
-        store.saveSnapshot(snapshot(OLD, 1, oldBlob));
+        store.saveSnapshot(snapshot(OLD, 1, "old"));
         String midBlob = blob("mid", 4000);
-        store.saveSnapshot(snapshot(MIDDLE, 2, midBlob));
+        store.saveSnapshot(snapshot(MIDDLE, 2, "mid"));
         Files.write(root.resolve("index.db.tmp"), new byte[20_000]);
 
         String freshBlob = blob("new", 512);
-        store.saveSnapshot(snapshot(NEW, 3, freshBlob), new RetentionPolicy().setMaxSizeBytes(10_000));
+        store.saveSnapshot(snapshot(NEW, 3, "new"), new RetentionPolicy().setMaxSizeBytes(10_000));
 
         assertFalse(Files.exists(root.resolve("index.db.tmp")));
         assertEquals(List.of(NEW, MIDDLE, OLD), store.listSnapshots());
@@ -259,10 +301,11 @@ class CapacityCleanupTest {
         }
         var gc = new FailingGc();
         var store = new SnapshotStore(root, new IndexStore(root.resolve("index.db")), gc);
+        store.ensureInitialized();
         String oldBlob = blob("old", 4096);
-        store.saveSnapshot(snapshot(OLD, 1, oldBlob));
+        store.saveSnapshot(snapshot(OLD, 1, "old"));
         String liveBlob = blob("live", 128);
-        store.saveSnapshot(snapshot(NEW, 2, liveBlob));
+        store.saveSnapshot(snapshot(NEW, 2, "live"));
 
         var result = store.deleteSnapshot(1L);
         assertFalse(result.isClean());
@@ -283,21 +326,23 @@ class CapacityCleanupTest {
 
     @Test void retentionSkipsPinnedOldSnapshotAndCleansNextUnpinnedSnapshot() throws Exception {
         var store = new SnapshotStore(root);
+        store.ensureInitialized();
         String pinnedBlob = blob("pinned", 4096);
+        String sharedHash = hexFor("shared");
         String sharedBlob = blob("shared", 2048);
-        var pinned = snapshot(OLD, 1, pinnedBlob);
-        pinned.addExtraFile(new FileEntry("shared.dat", "b".repeat(32), sharedBlob, 2048, 1));
+        var pinned = snapshot(OLD, 1, "pinned");
+        pinned.addExtraFile(new FileEntry("shared.dat", sharedHash, sharedBlob, 2048, 1));
         store.saveSnapshot(pinned);
         assertTrue(store.setPinned(1L, true));
 
         String middleUnique = blob("middle", 8192);
-        var middle = snapshot(MIDDLE, 2, middleUnique);
-        middle.addExtraFile(new FileEntry("shared.dat", "b".repeat(32), sharedBlob, 2048, 1));
+        var middle = snapshot(MIDDLE, 2, "middle");
+        middle.addExtraFile(new FileEntry("shared.dat", sharedHash, sharedBlob, 2048, 1));
         store.saveSnapshot(middle);
 
         String freshBlob = blob("fresh", 4096);
         long now = System.currentTimeMillis() / 1000L;
-        var result = store.saveSnapshotWithResult(snapshot(NEW, now, freshBlob),
+        var result = store.saveSnapshotWithResult(snapshot(NEW, now, "fresh"),
                 new RetentionPolicy().setMaxAgeDays(1).setMaxSizeBytes(12_000));
 
         assertEquals(0L, result.capacityOverLimitBytes());
@@ -310,15 +355,16 @@ class CapacityCleanupTest {
 
     @Test void softQuotaAllowsNewSnapshotCommitWhenPinnedSnapshotsExceedMaxSize() throws Exception {
         var store = new SnapshotStore(root);
+        store.ensureInitialized();
         String pinnedBlob = blob("pinned", 8192);
-        store.saveSnapshot(snapshot(OLD, 1, pinnedBlob));
+        store.saveSnapshot(snapshot(OLD, 1, "pinned"));
         assertTrue(store.setPinned(1L, true));
 
         String unpinnedOldBlob = blob("middle", 4096);
-        store.saveSnapshot(snapshot(MIDDLE, 2, unpinnedOldBlob));
+        store.saveSnapshot(snapshot(MIDDLE, 2, "middle"));
 
         String freshBlob = blob("fresh", 4096);
-        var result = store.saveSnapshotWithResult(snapshot(NEW, 3, freshBlob),
+        var result = store.saveSnapshotWithResult(snapshot(NEW, 3, "fresh"),
                 new RetentionPolicy().setMaxSizeBytes(6000));
 
         assertTrue(result.capacityOverLimitBytes() > 0, "Soft quota overrun should be reported");
@@ -331,15 +377,16 @@ class CapacityCleanupTest {
 
     @Test void hardFreeSpaceFloorStillRejectsCommitWhenPinnedSnapshotsBlockReclamation() throws Exception {
         var store = new SnapshotStore(root);
+        store.ensureInitialized();
         String pinnedBlob = blob("pinned", 8192);
-        store.saveSnapshot(snapshot(OLD, 1, pinnedBlob));
+        store.saveSnapshot(snapshot(OLD, 1, "pinned"));
         assertTrue(store.setPinned(1L, true));
         byte[] indexBefore = Files.readAllBytes(root.resolve("index.db"));
 
         String freshBlob = blob("fresh", 4096);
         long hugeMinFreeSpace = Long.MAX_VALUE / 2;
         IOException error = assertThrows(IOException.class, () -> store.saveSnapshotWithResult(
-                snapshot(NEW, 2, freshBlob),
+                snapshot(NEW, 2, "fresh"),
                 new RetentionPolicy().setMinFreeSpaceBytes(hugeMinFreeSpace)));
 
         assertTrue(error.getMessage().contains("pinned"), error.getMessage());

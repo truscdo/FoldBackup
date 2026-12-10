@@ -34,6 +34,7 @@ public final class StreamingRollbackMemoryProcess {
         McaStreamWriter.write(mca, 0, 0, 1000, 3, source((byte) 1, buffer));
         BlobStore blobs = new BlobStore(root.resolve("store"), 3);
         SnapshotStore snapshots = new SnapshotStore(blobs.getRootDir());
+        snapshots.ensureInitialized();
         var scan = new RegionProcessor(blobs, 3, new MetadataIndex(), BackupFilter.defaults(), 1, 32)
                 .scanWorld(world, null);
         if (!scan.getErrors().isEmpty() || scan.getRegionCount() != 1)

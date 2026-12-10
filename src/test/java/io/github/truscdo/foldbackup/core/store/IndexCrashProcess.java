@@ -14,8 +14,9 @@ public final class IndexCrashProcess {
                 Runtime.getRuntime().halt(23);
             }
         };
+        String hash = "0123456789abcdef0123456789abcdef";
         SnapshotManifest snapshot = new SnapshotManifest("S-20260907_130001", 1, "world");
-        snapshot.addExtraFile(new FileEntry("file", "hash", "blobs/live", 1, 2));
+        snapshot.addExtraFile(new FileEntry("file", hash, "blobs/01/" + hash + ".zst", 1, 2));
         new SnapshotStore(root, disk).saveSnapshot(snapshot);
     }
 }

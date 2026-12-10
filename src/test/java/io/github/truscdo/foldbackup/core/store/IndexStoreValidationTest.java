@@ -1,11 +1,14 @@
 package io.github.truscdo.foldbackup.core.store;
 
+import io.github.truscdo.foldbackup.core.HashUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.*;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -15,14 +18,18 @@ import static org.junit.jupiter.api.Assertions.*;
 class IndexStoreValidationTest {
     @TempDir Path root;
 
+    private static final String LIVE_HASH = HashUtil.xxHash128Hex("live".getBytes(StandardCharsets.UTF_8));
+    private static final String LIVE_BLOB = "blobs/" + LIVE_HASH.substring(0, 2) + "/" + LIVE_HASH + ".zst";
+
     static SnapshotManifest snapshot(int n) {
         SnapshotManifest sn = new SnapshotManifest("S-20260907_1300%02d".formatted(n), n, "world");
-        sn.addExtraFile(new FileEntry("file", "hash", "blobs/live", 1, 2));
+        sn.addExtraFile(new FileEntry("file", LIVE_HASH, LIVE_BLOB, 1, 2));
         return sn;
     }
 
-    private byte[] saved() throws Exception {
-        new SnapshotStore(root).saveSnapshot(snapshot(0));
+    private byte[] savedV2() throws Exception {
+        SnapshotStore store = new SnapshotStore(root);
+        store.saveSnapshot(snapshot(0));
         return Files.readAllBytes(root.resolve("index.db"));
     }
 
@@ -38,51 +45,82 @@ class IndexStoreValidationTest {
         return error;
     }
 
-    @Test void everyTruncationIsAnIOExceptionWithContext() throws Exception {
-        byte[] valid = saved();
-        for (int length = 0; length < valid.length; length++) rejects(Arrays.copyOf(valid, length));
+    @Test void everyTruncationAndTrailingByteIsRejectedOnV2() throws Exception {
+        byte[] valid = savedV2();
+        for (int length = 0; length < valid.length; length++) {
+            rejects(Arrays.copyOf(valid, length));
+        }
         rejects(Arrays.copyOf(valid, valid.length + 1));
     }
 
-    @Test void rejectsNegativeAndImpossibleCountsAndRecordLengths() throws Exception {
-        byte[] valid = saved();
-        int snapshotCountOffset = 13 + ByteBuffer.wrap(valid).getInt(9);
-        for (int offset : new int[]{5, 9, snapshotCountOffset, valid.length - 36}) {
-            for (int value : new int[]{-1, Integer.MAX_VALUE}) {
-                byte[] bad = valid.clone();
-                ByteBuffer.wrap(bad).putInt(offset, value);
-                rejects(bad);
-            }
+    @Test void rejectsCorruptHeaderAndFrameChecksumsOnV2() throws Exception {
+        byte[] valid = savedV2();
+        // 篡改文件头字段
+        byte[] badHeader = valid.clone();
+        badHeader[10] ^= 0x01;
+        assertTrue(rejects(badHeader).getMessage().contains("checksum"));
+
+        // 篡改保留标志位（需同步重算头校验和）
+        byte[] badFlags = valid.clone();
+        badFlags[5] = (byte) 0x80;
+        long flagsChecksum = IndexV2Format.xxh3_64(badFlags, 0, 62);
+        ByteBuffer.wrap(badFlags).order(ByteOrder.BIG_ENDIAN).putLong(62, flagsChecksum);
+        assertTrue(rejects(badFlags).getMessage().contains("flags"));
+
+        // 篡改热帧末尾校验和
+        long hotCompLen = ByteBuffer.wrap(valid).order(ByteOrder.BIG_ENDIAN).getLong(38);
+        int hotChecksumOffset = (int) (IndexV2Format.HEADER_SIZE + hotCompLen);
+        byte[] badHotCsum = valid.clone();
+        badHotCsum[hotChecksumOffset] ^= (byte) 0xff;
+        assertTrue(rejects(badHotCsum).getMessage().contains("hot"));
+
+        // 篡改冷帧末尾校验和（需用 verifyFull 检测冷帧损坏）
+        byte[] badColdCsum = valid.clone();
+        badColdCsum[badColdCsum.length - 1] ^= (byte) 0xff;
+        Files.write(root.resolve("index.db"), badColdCsum);
+        try (IndexStore disk = new IndexStore(root.resolve("index.db"))) {
+            assertThrows(IOException.class, disk::verifyFull);
         }
     }
 
-    @Test void rejectsUnknownTypeMissingReferencesAndDuplicateRecords() throws Exception {
-        byte[] valid = saved();
-        byte[] bad = valid.clone();
-        bad[13] = 2;
-        assertTrue(rejects(bad).getMessage().contains("metadata.type"));
-        bad = valid.clone();
-        Arrays.fill(bad, bad.length - 32, bad.length, (byte)'0');
-        assertTrue(rejects(bad).getMessage().contains("reference"));
-        int endMetadata = 13 + ByteBuffer.wrap(valid).getInt(9);
-        ByteArrayOutputStream doubled = new ByteArrayOutputStream();
-        doubled.write(valid, 0, endMetadata + 4);
-        doubled.write(valid, endMetadata + 4, valid.length - endMetadata - 4);
-        doubled.write(valid, endMetadata + 4, valid.length - endMetadata - 4);
-        bad = doubled.toByteArray();
-        ByteBuffer.wrap(bad).putInt(endMetadata, 2);
-        assertTrue(rejects(bad).getMessage().contains("duplicate"));
-        doubled.reset();
-        doubled.write(valid, 0, endMetadata);
-        doubled.write(valid, 9, endMetadata - 9);
-        doubled.write(valid, endMetadata, valid.length - endMetadata);
-        bad = doubled.toByteArray();
-        ByteBuffer.wrap(bad).putInt(5, 2);
-        assertTrue(rejects(bad).getMessage().contains("duplicate metadata"));
+    @Test void v1CompatibilityRejectsCorruptCountsInvalidHashesAndDuplicateEpochs() throws Exception {
+        EntryMetadata meta = new EntryMetadata(EntryMetadata.Type.FILE, "file", LIVE_HASH, LIVE_BLOB,
+                1, 2, SourceMetadata.empty());
+        byte[] validV1 = buildV1Bytes(List.of(meta), List.of(snapshot(0), snapshot(1)));
+
+        // 任意截断与尾部多余字节均拦截
+        for (int length = 0; length < validV1.length; length++) {
+            rejects(Arrays.copyOf(validV1, length));
+        }
+        rejects(Arrays.copyOf(validV1, validV1.length + 1));
+
+        // metadata_count / snapshot_count 负值或超大值均拦截
+        for (int badCount : new int[]{-1, Integer.MAX_VALUE}) {
+            byte[] bad = validV1.clone();
+            ByteBuffer.wrap(bad).putInt(5, badCount);
+            rejects(bad);
+        }
+
+        // 非法 metadata.type
+        byte[] badType = validV1.clone();
+        badType[13] = 2;
+        assertTrue(rejects(badType).getMessage().contains("metadata.type"));
+
+        // v1 非规范路径 / 非法内容哈希拒绝
+        EntryMetadata badPathMeta = new EntryMetadata(EntryMetadata.Type.FILE, "file", LIVE_HASH, "blobs/wrong",
+                1, 2, SourceMetadata.empty());
+        byte[] badPathV1 = buildV1Bytes(List.of(badPathMeta), List.of(snapshot(0)));
+        assertTrue(rejects(badPathV1).getMessage().contains("non-canonical"));
+
+        // v1 重复 epoch 拒绝
+        SnapshotManifest dup0 = new SnapshotManifest("S-20260907_130000", 100, "world");
+        SnapshotManifest dup1 = new SnapshotManifest("S-20260907_130001", 100, "world");
+        byte[] dupEpochV1 = buildV1Bytes(List.of(), List.of(dup0, dup1));
+        assertTrue(rejects(dupEpochV1).getMessage().contains("duplicate epoch"));
     }
 
     @Test void metadataRejectsInvalidEncodingLengthsSizesAndTrailingBytes() throws Exception {
-        EntryMetadata entry = new EntryMetadata(EntryMetadata.Type.FILE, "f", "hash", "blob", 1, 2,
+        EntryMetadata entry = new EntryMetadata(EntryMetadata.Type.FILE, "f", LIVE_HASH, LIVE_BLOB, 1, 2,
                 SourceMetadata.empty());
         byte[] valid = entry.toBytes();
         for (int length = 0; length < valid.length; length++) {
@@ -128,125 +166,61 @@ class IndexStoreValidationTest {
             if (variant == 0) bad.setWorldName("界".repeat(21846));
             if (variant == 1) bad.setTags(new ArrayList<>(Collections.nCopies(65536, "")));
             if (variant == 2) bad.getTags().add("x".repeat(65536));
-            if (variant == 3) bad.addExtraFile(new FileEntry("x".repeat(65536), "hash", "blob", 1, 1));
+            if (variant == 3) bad.addExtraFile(new FileEntry("x".repeat(65536), LIVE_HASH, LIVE_BLOB, 1, 1));
             assertThrows(IOException.class, () -> store.saveSnapshot(bad));
             assertArrayEquals(old, Files.readAllBytes(root.resolve("index.db")));
             assertEquals(1, store.listSnapshots().size());
         }
-        EntryMetadata max = new EntryMetadata(EntryMetadata.Type.FILE, "x".repeat(65535), "hash", "b", 0, 0,
+        EntryMetadata max = new EntryMetadata(EntryMetadata.Type.FILE, "x".repeat(65535), LIVE_HASH, "b", 0, 0,
                 SourceMetadata.empty());
         assertEquals(max.getFilename(), EntryMetadata.fromBytes(max.toBytes()).getFilename());
     }
 
-    @Test void malformedSnapshotUtf8AndNegativeSummaryAreRejected() throws Exception {
-        byte[] valid = saved();
-        int snapshotStart = 17 + ByteBuffer.wrap(valid).getInt(9);
-        byte[] bad = valid.clone();
-        bad[snapshotStart + 2] = (byte) 0xff;
-        assertTrue(rejects(bad).getMessage().contains("snapshotId"));
-        bad = valid.clone();
-        ByteBuffer.wrap(bad).putInt(bad.length - 36 - 40, -1);
-        assertTrue(rejects(bad).getMessage().contains("summary"));
-        bad = valid.clone();
-        ByteBuffer.wrap(bad).putInt(bad.length - 36 - 36, -1);
-        assertTrue(rejects(bad).getMessage().contains("summary"));
-    }
-
-    @Test void summarizedImportedSummaryRoundTripsThroughIndexStoreAndRejectsNegativeDeltas() throws Exception {
+    @Test void summarizedImportedSummaryRoundTripsThroughSnapshotStoreAndRejectsNegativeDeltas() throws Exception {
         assertThrows(IllegalArgumentException.class, () ->
                 SnapshotManifest.Summary.summarize(List.of(), List.of(), -1, 0, 0L));
 
+        String hash = "a".repeat(32);
+        String blob = "blobs/aa/" + hash + ".zst";
         SnapshotManifest imported = new SnapshotManifest("S-20260907_130005", 5, "world");
-        FileEntry entry = new FileEntry("file", "a".repeat(32), "blobs/live", 10, 20);
+        FileEntry entry = new FileEntry("file", hash, blob, 10, 20);
         imported.addExtraFile(entry);
         imported.setSummary(SnapshotManifest.Summary.summarize(List.of(), List.of(entry)));
-        EntryMetadata meta = new EntryMetadata(EntryMetadata.Type.FILE, entry.getFilename(),
-                entry.getSourceHash(), entry.getBlobPath(),
-                entry.getSizeCompressed(), entry.getSizeUncompressed(), entry.getSourceMetadata());
-        MetadataIndex index = new MetadataIndex();
-        index.addMetadata(meta);
-        index.addSnapshot(imported, List.of(meta.getMetadataHash()));
 
-        try (IndexStore disk = new IndexStore(root.resolve("index.db"))) {
-            disk.save(index);
-        }
-        try (IndexStore disk = new IndexStore(root.resolve("index.db"))) {
-            SnapshotManifest reloaded = disk.load().loadSnapshot(5);
-            assertNotNull(reloaded);
-            assertEquals(1, reloaded.getSummary().getExtraFilesTotal());
-            assertEquals(10, reloaded.getSummary().getTotalCompressedBytes());
-            assertEquals(20, reloaded.getSummary().getTotalUncompressedBytes());
-            assertEquals(0, reloaded.getSummary().getRegionsChanged());
-            assertEquals(0, reloaded.getSummary().getExtraFilesChanged());
-            assertEquals(0L, reloaded.getSummary().getNewBlobBytes());
-        }
+        SnapshotStore store = new SnapshotStore(root);
+        store.saveSnapshot(imported);
+
+        SnapshotManifest reloaded = new SnapshotStore(root).loadSnapshot(5);
+        assertNotNull(reloaded);
+        assertEquals(1, reloaded.getSummary().getExtraFilesTotal());
+        assertEquals(10, reloaded.getSummary().getTotalCompressedBytes());
+        assertEquals(20, reloaded.getSummary().getTotalUncompressedBytes());
+        assertEquals(0, reloaded.getSummary().getRegionsChanged());
+        assertEquals(0, reloaded.getSummary().getExtraFilesChanged());
+        assertEquals(0L, reloaded.getSummary().getNewBlobBytes());
     }
 
-    @Test void validationRejectsDuplicateIdsAndMissingReferencesBeforeOpeningTemp() throws Exception {
-        byte[] old = saved();
-        try (IndexStore disk = new IndexStore(root.resolve("index.db"))) {
-            MetadataIndex index = disk.load();
-            assertThrows(IllegalArgumentException.class, () -> index.addSnapshot(snapshot(0), List.of()));
-            MetadataIndex missing = new MetadataIndex();
-            missing.addSnapshot(snapshot(1), List.of("0".repeat(32)));
-            assertThrows(IOException.class, () -> disk.save(missing));
-        }
+    @Test void validationRejectsDuplicateIdsAndBadEntriesBeforeOpeningTemp() throws Exception {
+        byte[] old = savedV2();
+        SnapshotStore store = new SnapshotStore(root);
+        assertThrows(IOException.class, () -> store.saveSnapshot(snapshot(0)));
+        SnapshotManifest badEntry = snapshot(1);
+        badEntry.addExtraFile(new FileEntry("bad", "0".repeat(32), "blobs/invalid", 1, 1));
+        assertThrows(IOException.class, () -> store.saveSnapshot(badEntry));
         assertArrayEquals(old, Files.readAllBytes(root.resolve("index.db")));
         assertFalse(Files.exists(root.resolve("index.db.tmp")));
     }
 
-    @Test void loadingIndexRejectsDuplicateEpochs() throws Exception {
-        MetadataIndex index = new MetadataIndex();
-        index.addSnapshot(new SnapshotManifest("S-20260907_130000", 100, "world"), List.of());
-        index.addSnapshot(new SnapshotManifest("S-20260907_130001", 101, "world"), List.of());
-        try (IndexStore disk = new IndexStore(root.resolve("index.db"))) {
-            disk.save(index);
-        }
-        byte[] bytes = Files.readAllBytes(root.resolve("index.db"));
-        int secondEpochOffset = secondSnapshotEpochOffset(bytes);
-        // IndexStore persists snapshots newest first, so the first epoch is 101.
-        ByteBuffer.wrap(bytes).putLong(secondEpochOffset, 101);
-
-        IOException error = rejects(bytes);
-        assertTrue(error.getMessage().contains("duplicate epoch"));
-    }
-
-    private static int secondSnapshotEpochOffset(byte[] bytes) throws IOException {
-        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
-            in.skipNBytes(5); // magic + version
-            assertEquals(0, in.readInt()); // metadata_count
-            assertEquals(2, in.readInt()); // snapshot_count
-            skipSnapshot(in);
-            skipString(in); // second snapshot ID
-            return bytes.length - in.available();
-        }
-    }
-
-    private static void skipSnapshot(DataInputStream in) throws IOException {
-        skipString(in);
-        in.skipNBytes(8); // epoch seconds
-        skipString(in); // world name
-        skipString(in); // Minecraft version
-        in.skipNBytes(8); // world version
-        int tagCount = in.readUnsignedShort();
-        for (int i = 0; i < tagCount; i++) skipString(in);
-        in.skipNBytes(40); // summary
-        int entryCount = in.readInt();
-        in.skipNBytes((long) entryCount * 32);
-    }
-
-    private static void skipString(DataInputStream in) throws IOException {
-        in.skipNBytes(in.readUnsignedShort());
-    }
-
     @Test void forceAndAtomicMoveFailuresPreserveDiskMemoryAndBlobs() throws Exception {
-        Files.createDirectories(root.resolve("blobs"));
-        Files.writeString(root.resolve("blobs/live"), "live");
-        byte[] old = saved();
+        SnapshotStore init = new SnapshotStore(root);
+        init.ensureInitialized();
+        Path liveFile = root.resolve(LIVE_BLOB);
+        Files.createDirectories(liveFile.getParent());
+        Files.writeString(liveFile, "live");
+        byte[] old = savedV2();
         for (boolean failForce : new boolean[]{true, false}) {
             IndexStore failing = new IndexStore(root.resolve("index.db")) {
                 @Override void forceTemporary(FileChannel channel) throws IOException {
-                    // flush must have exposed a complete staged deletion before force.
                     try (IndexStore staged = new IndexStore(root.resolve("index.db.tmp"))) {
                         assertEquals(0, staged.load().snapshotCount());
                     }
@@ -261,12 +235,12 @@ class IndexStoreValidationTest {
             assertThrows(IOException.class, () -> store.deleteSnapshot(snapshot(0).getEpochSeconds()));
             assertArrayEquals(old, Files.readAllBytes(root.resolve("index.db")));
             assertEquals(1, store.listSnapshots().size());
-            assertTrue(Files.exists(root.resolve("blobs/live")));
+            assertTrue(Files.exists(liveFile));
         }
     }
 
     @Test void staleTempNeverOverridesValidMissingOrCorruptIndex() throws Exception {
-        byte[] valid = saved();
+        byte[] valid = savedV2();
         Files.write(root.resolve("index.db.tmp"), valid);
         Files.delete(root.resolve("index.db"));
         assertEquals(0, new SnapshotStore(root).listSnapshots().size());
@@ -281,9 +255,12 @@ class IndexStoreValidationTest {
     }
 
     @Test void processExitBeforeAndAfterAtomicReplaceRecoversCompleteIndexAndGc() throws Exception {
-        Files.createDirectories(root.resolve("blobs"));
-        Files.writeString(root.resolve("blobs/live"), "live");
-        saved();
+        SnapshotStore init = new SnapshotStore(root);
+        init.ensureInitialized();
+        Path liveFile = root.resolve(LIVE_BLOB);
+        Files.createDirectories(liveFile.getParent());
+        Files.writeString(liveFile, "live");
+        savedV2();
         String classpath = System.getProperty("foldbackup.testClasspath");
         for (String phase : List.of("before", "after")) {
             Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
@@ -296,8 +273,78 @@ class IndexStoreValidationTest {
             SnapshotStore recovered = new SnapshotStore(root);
             assertEquals(phase.equals("before") ? 1 : 2, recovered.listSnapshots().size());
             recovered.collectGarbage();
-            assertTrue(Files.exists(root.resolve("blobs/live")));
+            assertTrue(Files.exists(liveFile));
             assertEquals(phase.equals("before"), Files.exists(root.resolve("index.db.tmp")));
         }
+    }
+
+    static byte[] buildV1Bytes(List<EntryMetadata> metas, List<SnapshotManifest> snapshots) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(baos);
+        out.write(new byte[]{'M', 'C', 'B', 'I'});
+        out.write(1);
+        out.writeInt(metas.size());
+        Map<String, EntryMetadata> metaByKey = new HashMap<>();
+        for (EntryMetadata m : metas) {
+            byte[] b = m.toBytes();
+            out.writeInt(b.length);
+            out.write(b);
+            metaByKey.put(m.getType() + "|" + m.getFilename() + "|" + m.getBlobHash() + "|" + m.getSizeUncompressed(), m);
+        }
+        out.writeInt(snapshots.size());
+        for (SnapshotManifest sn : snapshots) {
+            writeV1Utf(out, sn.getSnapshotId());
+            out.writeLong(sn.getEpochSeconds());
+            writeV1Utf(out, sn.getWorldName() != null ? sn.getWorldName() : "");
+            writeV1Utf(out, sn.getMinecraftVersion() != null ? sn.getMinecraftVersion() : "");
+            out.writeLong(sn.getWorldVersion());
+            List<String> tags = sn.getTags() != null ? sn.getTags() : List.of();
+            out.writeShort(tags.size());
+            for (String t : tags) writeV1Utf(out, t);
+            SnapshotManifest.Summary s = sn.getSummary() != null ? sn.getSummary() : new SnapshotManifest.Summary();
+            out.writeInt(s.getRegionsTotal());
+            out.writeInt(s.getRegionsChanged());
+            out.writeInt(s.getExtraFilesTotal());
+            out.writeInt(s.getExtraFilesChanged());
+            out.writeLong(s.getTotalCompressedBytes());
+            out.writeLong(s.getTotalUncompressedBytes());
+            out.writeLong(s.getNewBlobBytes());
+
+            List<String> entryHashes = new ArrayList<>();
+            if (sn.getRegions() != null) {
+                for (RegionEntry re : sn.getRegions()) {
+                    EntryMetadata found = metaByKey.get(EntryMetadata.Type.REGION + "|" + re.getFilename()
+                            + "|" + re.getContentHash() + "|" + re.getSizeUncompressed());
+                    if (found == null) {
+                        found = new EntryMetadata(EntryMetadata.Type.REGION, re.getFilename(), re.getContentHash(),
+                                re.getBlobPath(), re.getSizeCompressed(), re.getSizeUncompressed(), re.getSourceMetadata());
+                    }
+                    entryHashes.add(found.getMetadataHash());
+                }
+            }
+            if (sn.getExtraFiles() != null) {
+                for (FileEntry fe : sn.getExtraFiles()) {
+                    EntryMetadata found = metaByKey.get(EntryMetadata.Type.FILE + "|" + fe.getFilename()
+                            + "|" + fe.getSourceHash() + "|" + fe.getSizeUncompressed());
+                    if (found == null) {
+                        found = new EntryMetadata(EntryMetadata.Type.FILE, fe.getFilename(), fe.getSourceHash(),
+                                fe.getBlobPath(), fe.getSizeCompressed(), fe.getSizeUncompressed(), fe.getSourceMetadata());
+                    }
+                    entryHashes.add(found.getMetadataHash());
+                }
+            }
+            out.writeInt(entryHashes.size());
+            for (String h : entryHashes) {
+                out.write(h.getBytes(StandardCharsets.US_ASCII));
+            }
+        }
+        out.flush();
+        return baos.toByteArray();
+    }
+
+    private static void writeV1Utf(DataOutputStream out, String value) throws IOException {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        out.writeShort(bytes.length);
+        out.write(bytes);
     }
 }

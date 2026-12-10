@@ -18,6 +18,7 @@ public final class StreamingRestoreMemoryProcess {
             @Override public byte[] readLrh(String path) { throw new AssertionError("Whole LRH read"); }
         };
         SnapshotStore store = new SnapshotStore(blobs.getRootDir());
+        store.ensureInitialized();
         byte[] small = EntityRegionCodec.empty(-1, -1).nbt();
         var before = source((byte) 1, small, true);
         var after = source((byte) 2, small, false);

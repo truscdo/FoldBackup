@@ -17,6 +17,7 @@ import io.github.truscdo.foldbackup.core.rollback.RollbackScope;
 import io.github.truscdo.foldbackup.core.restore.SnapshotRestoreSource;
 import io.github.truscdo.foldbackup.core.store.BlobMaintenance;
 import io.github.truscdo.foldbackup.core.store.BlobStore;
+import io.github.truscdo.foldbackup.core.store.SnapshotHeader;
 import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 import io.github.truscdo.foldbackup.core.store.SnapshotReclamationEstimator;
 import io.github.truscdo.foldbackup.core.store.SnapshotStore;
@@ -235,16 +236,20 @@ public class BackupCli {
         List<String> ids = new ArrayList<>(idSet);
         List<Long> epochs = new ArrayList<>(ids.size());
         for (String snapshotId : ids) {
-            SnapshotManifest snapshot = snapshots.requireSnapshot(snapshotId);
-            if (snapshot.isPinned()) {
+            long epoch = snapshots.resolveEpoch(snapshotId);
+            SnapshotHeader header = snapshots.findSnapshotHeader(epoch);
+            if (header == null) {
+                throw new SnapshotStore.MissingSnapshotManifestException(snapshotId);
+            }
+            if (header.pinned()) {
                 throw new SnapshotStore.SnapshotPinnedException(snapshotId);
             }
-            epochs.add(snapshot.getEpochSeconds());
+            epochs.add(epoch);
         }
 
         SnapshotReclamationEstimator.SubsetDeletionEstimate estimate =
                 SnapshotReclamationEstimator.estimateSubsetDeletion(
-                        snapshots.loadAllSnapshots(), epochs, snapshots.indexFileSizeBytes());
+                        snapshots.getIndex(), epochs, snapshots.indexFileSizeBytes());
 
         String header = dryRun
                 ? "Dry-run: snapshots to delete (" + estimate.snapshots().size() + "):"
@@ -355,7 +360,7 @@ public class BackupCli {
         ChunkRollbackSupport.EntityCountPreview entityPreview = null;
         if (scope.includesEntities()) {
             entityPreview = ChunkRollbackSupport.previewEntities(
-                    requestedChunk.manifest(), blobs, world, chunkX, chunkZ, dimension);
+                    requestedChunk, blobs, world, chunkX, chunkZ, dimension);
             if (scope == RollbackScope.ENTITIES && entityPreview.snapshotUnrecoverable()) {
                 throw new IOException("Historical entities cannot be recovered for chunk ["
                         + chunkX + ", " + chunkZ + "]: " + entityPreview.snapshotError());

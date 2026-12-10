@@ -1,248 +1,442 @@
 package io.github.truscdo.foldbackup.core.store;
 
-
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalLong;
+import java.util.Set;
 
 /**
- * In-memory index for all snapshots, entry metadata, and content-hash lookups.
+ * 冻结不可变的快照仓库热核内存索引。
  * <p>
- * Built by scanning {@code index.db} at startup, then kept in memory for the
- * lifetime of the server.  All content-hash dedup lookups hit this index
- * <em>with zero disk I/O</em>.
- * <p>
- * Data layout in memory:
- * <pre>
- * snapshots              List&lt;SnapshotManifest&gt;  — epoch newest first
- * metadataByHash         Map&lt;hash, EntryMetadata&gt;
- * snapshotsByEpoch       Map&lt;epochSeconds, SnapshotManifest&gt;
- * snapshotEntryHashes    Map&lt;epochSeconds, List&lt;metadataHash&gt;&gt;
- * contentIndex           Map&lt;(type, blobHash), blobPath&gt;                     ← 去重索引
- * </pre>
+ * 仅常驻主路径池、物理副本池、内容映射池、全部快照不可变头与条目映射编号，
+ * 以及第 0 条（最新）快照的源文件属性。历史快照源文件属性驻留于磁盘冷帧，按需读取。
+ * 所有只读访问全程无锁。
  */
 public class MetadataIndex {
-    private boolean frozen;
 
-    synchronized MetadataIndex freeze() {
-        frozen = true;
+    /** 不可变热快照记录：快照头 + 按“先 REGION 后 FILE、同类 pathId 升序”排列的映射编号。 */
+    record HotSnapshot(SnapshotHeader header, int[] mappingIds, int regionCount) {}
+
+    /** 从 v1 存量索引加载时临时随热索引携带的完整 v1 历史冷元数据（升级到 v2 后释放）。 */
+    record V1ColdData(SourceMetadata[][] sourceMetadataBySnap, long[][] regionUncompressedBySnap) {}
+
+    private static final MetadataIndex EMPTY = createFrozen(
+            new String[0], new byte[0], new long[0], new long[0], new long[0], new long[0],
+            new int[0], new int[0], new int[0], new HotSnapshot[0], new SourceMetadata[0], null, null);
+
+    private final String[] paths;
+    private final byte[] blobTypes;
+    private final long[] blobHashHi;
+    private final long[] blobHashLo;
+    private final long[] blobCompressedSizes;
+    private final long[] blobUncompressedSizes;
+    private final int[] blobHashTable;
+    private final int[] mapPathIds;
+    private final int[] mapBlobIds;
+    private final HotSnapshot[] snapshots;
+    private final SourceMetadata[] latestSourceMetadata;
+
+    private final Map<Long, Integer> indexByEpoch;
+    private final Map<String, Long> epochBySnapshotId;
+    private final List<SnapshotHeader> headersView;
+    private final IndexV2Format.HeaderInfo headerInfo;
+    private final V1ColdData v1ColdData;
+
+    /** 构造一个空的只读热索引（用于独立扫描等无历史索引场景）。 */
+    public MetadataIndex() {
+        this(EMPTY.paths, EMPTY.blobTypes, EMPTY.blobHashHi, EMPTY.blobHashLo,
+                EMPTY.blobCompressedSizes, EMPTY.blobUncompressedSizes, EMPTY.blobHashTable,
+                EMPTY.mapPathIds, EMPTY.mapBlobIds, EMPTY.snapshots, EMPTY.latestSourceMetadata,
+                EMPTY.indexByEpoch, EMPTY.epochBySnapshotId, EMPTY.headersView, null, null);
+    }
+
+    private MetadataIndex(
+            String[] paths,
+            byte[] blobTypes,
+            long[] blobHashHi,
+            long[] blobHashLo,
+            long[] blobCompressedSizes,
+            long[] blobUncompressedSizes,
+            int[] blobHashTable,
+            int[] mapPathIds,
+            int[] mapBlobIds,
+            HotSnapshot[] snapshots,
+            SourceMetadata[] latestSourceMetadata,
+            Map<Long, Integer> indexByEpoch,
+            Map<String, Long> epochBySnapshotId,
+            List<SnapshotHeader> headersView,
+            IndexV2Format.HeaderInfo headerInfo,
+            V1ColdData v1ColdData
+    ) {
+        this.paths = paths;
+        this.blobTypes = blobTypes;
+        this.blobHashHi = blobHashHi;
+        this.blobHashLo = blobHashLo;
+        this.blobCompressedSizes = blobCompressedSizes;
+        this.blobUncompressedSizes = blobUncompressedSizes;
+        this.blobHashTable = blobHashTable;
+        this.mapPathIds = mapPathIds;
+        this.mapBlobIds = mapBlobIds;
+        this.snapshots = snapshots;
+        this.latestSourceMetadata = latestSourceMetadata;
+        this.indexByEpoch = indexByEpoch;
+        this.epochBySnapshotId = epochBySnapshotId;
+        this.headersView = headersView;
+        this.headerInfo = headerInfo;
+        this.v1ColdData = v1ColdData;
+    }
+
+    static MetadataIndex empty() {
+        return EMPTY;
+    }
+
+    static MetadataIndex createFrozen(
+            String[] paths,
+            byte[] blobTypes,
+            long[] blobHashHi,
+            long[] blobHashLo,
+            long[] blobCompressedSizes,
+            long[] blobUncompressedSizes,
+            int[] blobHashTable,
+            int[] mapPathIds,
+            int[] mapBlobIds,
+            HotSnapshot[] snapshots,
+            SourceMetadata[] latestSourceMetadata,
+            IndexV2Format.HeaderInfo headerInfo,
+            V1ColdData v1ColdData
+    ) {
+        Map<Long, Integer> byEpoch = new HashMap<>(Math.max(4, snapshots.length * 2));
+        Map<String, Long> byId = new HashMap<>(Math.max(4, snapshots.length * 2));
+        List<SnapshotHeader> headers = new ArrayList<>(snapshots.length);
+        for (int i = 0; i < snapshots.length; i++) {
+            SnapshotHeader h = snapshots[i].header();
+            byEpoch.put(h.epochSeconds(), i);
+            byId.put(h.snapshotId(), h.epochSeconds());
+            headers.add(h);
+        }
+        return new MetadataIndex(
+                paths, blobTypes, blobHashHi, blobHashLo, blobCompressedSizes, blobUncompressedSizes,
+                blobHashTable, mapPathIds, mapBlobIds, snapshots, latestSourceMetadata,
+                Collections.unmodifiableMap(byEpoch), Collections.unmodifiableMap(byId),
+                Collections.unmodifiableList(headers), headerInfo, v1ColdData
+        );
+    }
+
+    MetadataIndex freeze() {
         return this;
     }
 
-    private void requireMutable() {
-        if (frozen) throw new UnsupportedOperationException("Committed index is read-only");
+    MetadataIndex withHeaderInfo(IndexV2Format.HeaderInfo newHeader) {
+        return new MetadataIndex(
+                paths, blobTypes, blobHashHi, blobHashLo, blobCompressedSizes, blobUncompressedSizes,
+                blobHashTable, mapPathIds, mapBlobIds, snapshots, latestSourceMetadata,
+                indexByEpoch, epochBySnapshotId, headersView, newHeader, null);
     }
-
-    synchronized boolean sameContents(MetadataIndex other) {
-        return snapshots.equals(other.snapshots) && snapshotsByEpoch.equals(other.snapshotsByEpoch)
-                && epochsBySnapshotId.equals(other.epochsBySnapshotId)
-                && metadataByHash.equals(other.metadataByHash)
-                && snapshotEntryHashes.equals(other.snapshotEntryHashes);
-    }
-
-    private final List<SnapshotManifest> snapshots = new ArrayList<>();
-    private final Map<Long, SnapshotManifest> snapshotsByEpoch = new HashMap<>();
-    private final Map<String, Long> epochsBySnapshotId = new HashMap<>();
-    private final Map<String, EntryMetadata> metadataByHash = new HashMap<>();
-    private final Map<Long, List<String>> snapshotEntryHashes = new HashMap<>();
-
-    private record ContentKey(EntryMetadata.Type type, String hash) {}
-    private final Map<ContentKey, String> contentIndex = new HashMap<>();
 
     // ──────────────────────────────────────────────
-    //  Mutation  (called during index build and writes)
+    // 轻量只读查询（全程无锁、零全量深拷贝）
     // ──────────────────────────────────────────────
 
-    /** Copy mutable index containers for a staged commit; manifests are not mutated by commits. */
-    public synchronized MetadataIndex copy() {
-        MetadataIndex copy = new MetadataIndex();
-        copy.snapshots.addAll(snapshots);
-        copy.snapshotsByEpoch.putAll(snapshotsByEpoch);
-        copy.epochsBySnapshotId.putAll(epochsBySnapshotId);
-        copy.metadataByHash.putAll(metadataByHash);
-        snapshotEntryHashes.forEach((epoch, hashes) ->
-                copy.snapshotEntryHashes.put(epoch, new ArrayList<>(hashes)));
-        copy.contentIndex.putAll(contentIndex);
-        return copy;
+    public int snapshotCount() {
+        return snapshots.length;
     }
 
-    /** Add a snapshot to the in-memory index (inserted at front, newest first). */
-    public synchronized void addSnapshot(SnapshotManifest manifest,
-                                          List<String> entryMetadataHashes) {
-        requireMutable();
-        long epochSeconds = manifest.getEpochSeconds();
-        String snapshotId = manifest.getSnapshotId();
-        if (snapshotsByEpoch.containsKey(epochSeconds))
-            throw new IllegalArgumentException("Duplicate snapshot epoch: " + epochSeconds);
-        if (epochsBySnapshotId.containsKey(snapshotId))
-            throw new IllegalArgumentException("Duplicate snapshot ID: " + snapshotId);
-        SnapshotManifest snapshot = manifest.copy();
-        snapshots.add(snapshot);
-        snapshots.sort(Comparator.comparingLong(SnapshotManifest::getEpochSeconds).reversed());
-        snapshotsByEpoch.put(epochSeconds, snapshot);
-        epochsBySnapshotId.put(snapshotId, epochSeconds);
-        snapshotEntryHashes.put(epochSeconds,
-                new ArrayList<>(entryMetadataHashes));
+    public int blobCount() {
+        return blobTypes.length;
     }
 
-    /** Store a single entry metadata record. */
-    public synchronized void addMetadata(EntryMetadata meta) {
-        requireMutable();
-        String metaHash = meta.getMetadataHash();
-        if (metadataByHash.containsKey(metaHash)) return; // already present
-
-        metadataByHash.put(metaHash, meta);
-
-        // Build content-index entry
-        contentIndex.putIfAbsent(new ContentKey(meta.getType(), meta.getBlobHash()), meta.getBlobPath());
+    int pathCount() {
+        return paths.length;
     }
 
-    /** Remove a snapshot and all its entry references. */
-    public synchronized void removeSnapshot(long epochSeconds) {
-        requireMutable();
-        SnapshotManifest removed = snapshotsByEpoch.remove(epochSeconds);
-        if (removed != null) {
-            snapshots.removeIf(s -> s.getEpochSeconds() == epochSeconds);
-            epochsBySnapshotId.remove(removed.getSnapshotId());
-        }
-        List<String> hashes = snapshotEntryHashes.remove(epochSeconds);
-        if (hashes != null) {
-            // Remove metadata refs — but only if no other snapshot references them
-            // We don't eagerly delete metadata; GC will rebuild the active set.
-        }
+    int mappingCount() {
+        return mapPathIds.length;
+    }
+
+    /** 全部快照不可变头列表，按 Epoch 严格降序（最新优先）。 */
+    public List<SnapshotHeader> getSnapshotHeaders() {
+        return headersView;
+    }
+
+    public SnapshotHeader findHeader(long epochSeconds) {
+        Integer idx = indexByEpoch.get(epochSeconds);
+        return idx == null ? null : snapshots[idx].header();
+    }
+
+    public SnapshotHeader latestHeader() {
+        return snapshots.length == 0 ? null : snapshots[0].header();
+    }
+
+    public OptionalLong findEpochBySnapshotId(String snapshotId) {
+        Long epoch = epochBySnapshotId.get(snapshotId);
+        return epoch == null ? OptionalLong.empty() : OptionalLong.of(epoch);
+    }
+
+    int findSnapshotIndex(long epochSeconds) {
+        Integer idx = indexByEpoch.get(epochSeconds);
+        return idx == null ? -1 : idx;
     }
 
     /**
-     * Update the pinned state of an existing snapshot.
-     * Copies the target manifest before mutating so frozen indexes remain untouched
-     * and {@link #sameContents(MetadataIndex)} detects the change.
-     *
-     * @return {@code true} if the pinned state changed, {@code false} if already in target state
+     * 按条目类型与 32 位小写十六进制内容哈希无分配查表。
+     * 格式非法或未命中时直接返回 {@code null}。
      */
-    public synchronized boolean setSnapshotPinned(long epochSeconds, boolean pinned) {
-        requireMutable();
-        SnapshotManifest existing = snapshotsByEpoch.get(epochSeconds);
-        if (existing == null) {
+    public String findBlobByContentHash(EntryMetadata.Type type, String contentHash) {
+        if (type == null || blobTypes.length == 0 || !IndexV2Format.isValidLowerHex32(contentHash)) {
+            return null;
+        }
+        long hi = IndexV2Format.parseHex64Unchecked(contentHash, 0);
+        long lo = IndexV2Format.parseHex64Unchecked(contentHash, 16);
+        byte typeOrd = (byte) (type == EntryMetadata.Type.REGION ? 0 : 1);
+        int idx = findBlobIndex(blobHashTable, blobTypes, blobHashHi, blobHashLo, typeOrd, hi, lo);
+        return idx < 0 ? null : IndexV2Format.deriveBlobPath(type, contentHash);
+    }
+
+    /**
+     * 在指定快照的有序 REGION 条目中二分查找单个区域文件条目（零冷帧读取、零清单物化）。
+     */
+    public RegionEntry findRegionEntry(long epochSeconds, String filename) {
+        if (filename == null || snapshots.length == 0) return null;
+        Integer snapIdx = indexByEpoch.get(epochSeconds);
+        if (snapIdx == null) return null;
+        int targetPathId = Arrays.binarySearch(paths, filename);
+        if (targetPathId < 0) return null;
+
+        HotSnapshot snap = snapshots[snapIdx];
+        int[] mappings = snap.mappingIds();
+        int lo = 0;
+        int hi = snap.regionCount() - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            int midMapping = mappings[mid];
+            int midPathId = mapPathIds[midMapping];
+            if (midPathId < targetPathId) {
+                lo = mid + 1;
+            } else if (midPathId > targetPathId) {
+                hi = mid - 1;
+            } else {
+                int blobId = mapBlobIds[midMapping];
+                String hashHex = IndexV2Format.formatHexHash128(blobHashHi[blobId], blobHashLo[blobId]);
+                String blobPath = IndexV2Format.deriveBlobPath(EntryMetadata.Type.REGION, hashHex);
+                long comp = blobCompressedSizes[blobId];
+                long uncomp = blobUncompressedSizes[blobId];
+                if (snapIdx == 0 && latestSourceMetadata.length > mid) {
+                    return new RegionEntry(filename, hashHex, blobPath, comp, uncomp, latestSourceMetadata[mid]);
+                }
+                return new RegionEntry(filename, hashHex, blobPath, comp, uncomp, SourceMetadata.empty());
+            }
+        }
+        return null;
+    }
+
+    /** 物化第 0 条（最新）快照的完整清单（直接消费常驻热内存，零冷帧 I/O）。 */
+    public SnapshotManifest materializeLatestSnapshot() {
+        if (snapshots.length == 0) return null;
+        return materializeSnapshot(0, latestSourceMetadata, Map.of());
+    }
+
+    /** 基于热帧条目与给定冷帧源属性/稀疏大小修正拼装单个快照的完整清单。 */
+    SnapshotManifest materializeSnapshot(
+            int snapIdx, SourceMetadata[] sourceMetas, Map<Integer, Long> regionSizeOverrides) {
+        HotSnapshot snap = snapshots[snapIdx];
+        SnapshotHeader header = snap.header();
+        SnapshotManifest manifest = new SnapshotManifest(header.snapshotId(), header.epochSeconds(), header.worldName());
+        manifest.setMinecraftVersion(header.minecraftVersion());
+        manifest.setWorldVersion(0L);
+        manifest.setTags(header.allTagsMutable());
+        manifest.setSummary(header.summary().toMutableSummary());
+
+        int[] mappings = snap.mappingIds();
+        for (int i = 0; i < mappings.length; i++) {
+            int m = mappings[i];
+            String filename = paths[mapPathIds[m]];
+            int blobId = mapBlobIds[m];
+            byte typeOrd = blobTypes[blobId];
+            String hashHex = IndexV2Format.formatHexHash128(blobHashHi[blobId], blobHashLo[blobId]);
+            String blobPath = IndexV2Format.deriveBlobPath(typeOrd, blobHashHi[blobId], blobHashLo[blobId]);
+            long comp = blobCompressedSizes[blobId];
+            long uncomp = blobUncompressedSizes[blobId];
+            SourceMetadata src = (sourceMetas != null && i < sourceMetas.length && sourceMetas[i] != null)
+                    ? sourceMetas[i] : SourceMetadata.empty();
+            if (typeOrd == 0) {
+                Long overrideSize = regionSizeOverrides != null ? regionSizeOverrides.get(i) : null;
+                if (overrideSize != null) {
+                    uncomp = overrideSize;
+                }
+                manifest.addRegion(new RegionEntry(filename, hashHex, blobPath, comp, uncomp, src));
+            } else {
+                manifest.addExtraFile(new FileEntry(filename, hashHex, blobPath, comp, uncomp, src));
+            }
+        }
+        return manifest;
+    }
+
+    /** 仅从存活快照遍历统计全部活跃物理副本相对路径（绝不把悬空池项判为存活）。 */
+    public Set<String> collectAllBlobPaths() {
+        boolean[] live = collectLiveBlobs();
+        int count = 0;
+        for (boolean b : live) {
+            if (b) count++;
+        }
+        Set<String> result = new HashSet<>(Math.max(4, count * 2));
+        for (int b = 0; b < live.length; b++) {
+            if (live[b]) {
+                result.add(blobPath(b));
+            }
+        }
+        return result;
+    }
+
+    /** 仅从存活快照遍历统计全部活跃物理副本的相对路径 -> 压缩字节大小（绝不把悬空池项判为存活）。 */
+    public Map<String, Long> collectLiveBlobSizes() {
+        boolean[] live = collectLiveBlobs();
+        int count = 0;
+        for (boolean b : live) {
+            if (b) count++;
+        }
+        Map<String, Long> result = new HashMap<>(Math.max(4, count * 2));
+        for (int b = 0; b < live.length; b++) {
+            if (live[b]) {
+                result.put(blobPath(b), blobCompressedSizes[b]);
+            }
+        }
+        return result;
+    }
+
+    /** 标记所有存活快照引用的物理副本下标（以存活快照为唯一真相源）。 */
+    boolean[] collectLiveBlobs() {
+        boolean[] live = new boolean[blobTypes.length];
+        for (HotSnapshot snap : snapshots) {
+            for (int m : snap.mappingIds()) {
+                live[mapBlobIds[m]] = true;
+            }
+        }
+        return live;
+    }
+
+    /**
+     * 轻量更新单个快照的置顶状态：复用三张不可变池数组引用，仅替换目标快照头。
+     * 状态未变更时返回 {@code null}。
+     */
+    MetadataIndex withSnapshotPinned(long epochSeconds, boolean pinned) {
+        Integer idx = indexByEpoch.get(epochSeconds);
+        if (idx == null) {
             throw new IllegalArgumentException("Snapshot epoch not found: " + epochSeconds);
         }
-        if (existing.isPinned() == pinned) {
-            return false;
+        HotSnapshot target = snapshots[idx];
+        SnapshotHeader updatedHeader = target.header().withPinned(pinned);
+        if (updatedHeader == target.header()) {
+            return null;
         }
-        SnapshotManifest updated = existing.copy();
-        updated.setPinned(pinned);
-        snapshotsByEpoch.put(epochSeconds, updated);
-        for (int i = 0; i < snapshots.size(); i++) {
-            if (snapshots.get(i).getEpochSeconds() == epochSeconds) {
-                snapshots.set(i, updated);
-                break;
+        HotSnapshot[] nextSnaps = snapshots.clone();
+        nextSnaps[idx] = new HotSnapshot(updatedHeader, target.mappingIds(), target.regionCount());
+        List<SnapshotHeader> nextHeaders = new ArrayList<>(headersView);
+        nextHeaders.set(idx, updatedHeader);
+        return new MetadataIndex(
+                paths, blobTypes, blobHashHi, blobHashLo, blobCompressedSizes, blobUncompressedSizes,
+                blobHashTable, mapPathIds, mapBlobIds, nextSnaps, latestSourceMetadata,
+                indexByEpoch, epochBySnapshotId, Collections.unmodifiableList(nextHeaders),
+                headerInfo, v1ColdData
+        );
+    }
+
+    // ──────────────────────────────────────────────
+    // 包内原始访问器（供编解码器与空间分析器使用）
+    // ──────────────────────────────────────────────
+
+    String[] pathsArray() { return paths; }
+    byte[] blobTypesArray() { return blobTypes; }
+    long[] blobHashHiArray() { return blobHashHi; }
+    long[] blobHashLoArray() { return blobHashLo; }
+    long[] blobCompressedSizesArray() { return blobCompressedSizes; }
+    long[] blobUncompressedSizesArray() { return blobUncompressedSizes; }
+    int[] mapPathIdsArray() { return mapPathIds; }
+    int[] mapBlobIdsArray() { return mapBlobIds; }
+    HotSnapshot snapshotAt(int idx) { return snapshots[idx]; }
+    SourceMetadata[] latestSourceMetadataArray() { return latestSourceMetadata; }
+    IndexV2Format.HeaderInfo headerInfo() { return headerInfo; }
+    boolean isFromV1() { return v1ColdData != null; }
+    V1ColdData v1ColdData() { return v1ColdData; }
+
+    int mappingBlobId(int mappingId) { return mapBlobIds[mappingId]; }
+    long blobCompressedSize(int blobId) { return blobCompressedSizes[blobId]; }
+    int findBlobIndex(byte typeOrd, long hi, long lo) {
+        return findBlobIndex(blobHashTable, blobTypes, blobHashHi, blobHashLo, typeOrd, hi, lo);
+    }
+    String blobPath(int blobId) {
+        return IndexV2Format.deriveBlobPath(blobTypes[blobId], blobHashHi[blobId], blobHashLo[blobId]);
+    }
+
+    // ──────────────────────────────────────────────
+    // 开放寻址物理副本哈希表构建与查找
+    // ──────────────────────────────────────────────
+
+    static int[] buildBlobHashTable(int count, byte[] types, long[] hi, long[] lo) {
+        if (count == 0) return new int[0];
+        int cap = tableCapacity(count);
+        int[] table = new int[cap];
+        Arrays.fill(table, -1);
+        int mask = cap - 1;
+        for (int i = 0; i < count; i++) {
+            int slot = hashSlot(types[i], hi[i], lo[i], mask);
+            while (table[slot] >= 0) {
+                slot = (slot + 1) & mask;
             }
+            table[slot] = i;
         }
-        return true;
+        return table;
     }
 
-    // ──────────────────────────────────────────────
-    //  Queries
-    // ──────────────────────────────────────────────
-
-    /** All snapshots, newest-first, detached from the internal state. */
-    public synchronized List<SnapshotManifest> getSnapshots() {
-        return snapshots.stream().map(SnapshotManifest::copy).toList();
-    }
-
-    /** Load a single snapshot manifest. */
-    public synchronized SnapshotManifest loadSnapshot(long epochSeconds) {
-        SnapshotManifest snapshot = snapshotsByEpoch.get(epochSeconds);
-        return snapshot == null ? null : snapshot.copy();
-    }
-
-    /** Resolve a user-facing ID to its unique internal epoch identity. */
-    public synchronized OptionalLong findEpochBySnapshotId(String snapshotId) {
-        Long epochSeconds = epochsBySnapshotId.get(snapshotId);
-        return epochSeconds == null ? OptionalLong.empty() : OptionalLong.of(epochSeconds);
-    }
-
-    /** Load the snapshot with the latest Epoch, or {@code null} when empty. */
-    public synchronized SnapshotManifest loadLatestSnapshot() {
-        return snapshots.isEmpty() ? null : snapshots.get(0).copy();
-    }
-
-    /** Get an entry metadata by its hash. */
-    public synchronized EntryMetadata getMetadata(String metadataHash) {
-        return metadataByHash.get(metadataHash);
-    }
-
-    /** Get all metadata hashes for a snapshot's entries. */
-    public synchronized List<String> getEntryHashes(long epochSeconds) {
-        List<String> h = snapshotEntryHashes.get(epochSeconds);
-        return h != null ? List.copyOf(h) : List.of();
-    }
-
-    /**
-     * Look up a stored blob path by content type and content hash.
-     *
-     * @param type          Region LRH or regular-file Zstd blob
-     * @param contentHash   XXH3-128 hex string of the blob identity
-     * @return blobPath if found, or {@code null}
-     */
-    public synchronized String findBlobByContentHash(EntryMetadata.Type type, String contentHash) {
-        return contentIndex.get(new ContentKey(type, contentHash));
-    }
-
-    /**
-     * Collect all blob paths referenced by surviving snapshots (for GC).
-     */
-    public synchronized Set<String> collectAllBlobPaths() {
-        Set<String> blobs = new HashSet<>();
-        for (List<String> hashes : snapshotEntryHashes.values()) {
-            for (String h : hashes) {
-                EntryMetadata meta = metadataByHash.get(h);
-                if (meta != null) {
-                    blobs.add(meta.getBlobPath());
+    static int[] buildBlobHashTableStrict(int count, byte[] types, long[] hi, long[] lo) throws java.io.IOException {
+        if (count == 0) return new int[0];
+        int cap = tableCapacity(count);
+        int[] table = new int[cap];
+        Arrays.fill(table, -1);
+        int mask = cap - 1;
+        for (int i = 0; i < count; i++) {
+            int slot = hashSlot(types[i], hi[i], lo[i], mask);
+            while (table[slot] >= 0) {
+                int existing = table[slot];
+                if (types[existing] == types[i] && hi[existing] == hi[i] && lo[existing] == lo[i]) {
+                    throw new java.io.IOException("Duplicate physical blob record at index " + i);
                 }
+                slot = (slot + 1) & mask;
             }
+            table[slot] = i;
         }
-        return blobs;
+        return table;
     }
 
-    /** Total number of entry metadata records. */
-    public synchronized int metadataCount() {
-        return metadataByHash.size();
-    }
-
-    /** Total number of snapshots. */
-    public synchronized int snapshotCount() {
-        return snapshots.size();
-    }
-
-    /** Return all metadata entries (for full serialization). */
-    public synchronized List<EntryMetadata> getAllMetadata() {
-        return List.copyOf(metadataByHash.values());
-    }
-
-    /**
-     * Remove every {@link EntryMetadata} whose hash is not in
-     * {@code keepHashes}.  Also rebuilds the content index so it
-     * stays consistent with the surviving metadata records.
-     * <p>
-     * Called during GC mark-and-sweep to prevent unbounded metadata
-     * accumulation when snapshots are deleted.
-     *
-     * @param keepHashes set of metadata hashes to preserve
-     */
-    public synchronized void retainOnlyMetadata(Set<String> keepHashes) {
-        requireMutable();
-        Map<String, EntryMetadata> newMetadata = new HashMap<>();
-        Map<ContentKey, String> newContentIndex = new HashMap<>();
-
-        for (Map.Entry<String, EntryMetadata> e : metadataByHash.entrySet()) {
-            if (keepHashes.contains(e.getKey())) {
-                EntryMetadata meta = e.getValue();
-                newMetadata.put(e.getKey(), meta);
-                newContentIndex.putIfAbsent(new ContentKey(meta.getType(), meta.getBlobHash()), meta.getBlobPath());
+    static int findBlobIndex(
+            int[] table, byte[] types, long[] hiArr, long[] loArr, byte typeOrd, long hi, long lo) {
+        if (table.length == 0) return -1;
+        int mask = table.length - 1;
+        int slot = hashSlot(typeOrd, hi, lo, mask);
+        while (true) {
+            int idx = table[slot];
+            if (idx < 0) return -1;
+            if (types[idx] == typeOrd && hiArr[idx] == hi && loArr[idx] == lo) {
+                return idx;
             }
+            slot = (slot + 1) & mask;
         }
+    }
 
-        metadataByHash.clear();
-        metadataByHash.putAll(newMetadata);
-        contentIndex.clear();
-        contentIndex.putAll(newContentIndex);
+    private static int tableCapacity(int count) {
+        int target = Math.max(8, count * 2);
+        int cap = Integer.highestOneBit(target);
+        return cap < target ? cap << 1 : cap;
+    }
+
+    private static int hashSlot(byte typeOrd, long hi, long lo, int mask) {
+        long z = hi ^ (lo * 0x9E3779B97F4A7C15L) ^ ((typeOrd & 0xffL) * 0xBF58476D1CE4E5B9L);
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return (int) (z ^ (z >>> 31)) & mask;
     }
 }

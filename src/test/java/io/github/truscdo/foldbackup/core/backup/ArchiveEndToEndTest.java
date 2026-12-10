@@ -77,6 +77,7 @@ class ArchiveEndToEndTest {
     private SnapshotManifest backup(Path world, Path backupRoot, String id, long time,
             SnapshotManifest latestSnapshot) throws IOException {
         var snapshotManager = new SnapshotStore(backupRoot);
+        snapshotManager.ensureInitialized();
         var blobStore = new BlobStore(backupRoot, 6);
         var processor = new RegionProcessor(snapshotManager::getIndex, blobStore, 6);
         ScanResult result = processor.scanWorld(world, latestSnapshot, null);
@@ -150,6 +151,7 @@ class ArchiveEndToEndTest {
 
         // ── archive create full ──
         var snapshotManager = new SnapshotStore(backupRoot);
+        snapshotManager.ensureInitialized();
         var blobStore = new BlobStore(backupRoot, 6);
         var exporter = new ArchiveCreator(snapshotManager, blobStore, 19);
         Path fullTar = exporter.createFull(sn1.getEpochSeconds(), archiveRoot);
@@ -471,6 +473,7 @@ class ArchiveEndToEndTest {
                 sn1);
 
         var snapshotManager = new SnapshotStore(backupRoot);
+        snapshotManager.ensureInitialized();
         var blobStore = new BlobStore(backupRoot, 6);
         var exporter = new ArchiveCreator(snapshotManager, blobStore, 19);
         exporter.createFull(sn1.getEpochSeconds(), archiveRoot);

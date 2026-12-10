@@ -147,13 +147,31 @@ class SnapshotReclamationEstimatorTest {
     void diffBaseCandidatesUsesFullRepositoryLedgerForUniqueBytes(@TempDir Path tempDir) throws Exception {
         SnapshotStore store = new SnapshotStore(tempDir);
         Map<String, Long> sizes = Map.of("SHARED", 100L, "ONLY_OLD", 40L, "ONLY_NEW", 60L);
-        store.saveSnapshot(snapshot("S-20260901_100000", 1000L, sizes, "SHARED", "ONLY_OLD"));
-        store.saveSnapshot(snapshot("S-20260901_110000", 2000L, sizes, "SHARED", "ONLY_NEW"));
+        store.saveSnapshot(canonicalSnapshot("S-20260901_100000", 1000L, sizes, "SHARED", "ONLY_OLD"));
+        store.saveSnapshot(canonicalSnapshot("S-20260901_110000", 2000L, sizes, "SHARED", "ONLY_NEW"));
 
         BackupExporter exporter = new BackupExporter(store);
         List<BackupExporter.SnapshotInfo> candidates = exporter.diffBaseCandidates(2000L);
         assertEquals(1, candidates.size());
         // If computed only on the filtered candidate subset, uniqueBytes would wrongly be 140 instead of 40.
         assertEquals(40L, candidates.getFirst().uniqueBytes);
+    }
+
+    private static SnapshotManifest canonicalSnapshot(String id, long epoch, Map<String, Long> sizes, String... keys) {
+        SnapshotManifest manifest = new SnapshotManifest(id, epoch, "world");
+        long totalCompressed = 0L;
+        for (int i = 0; i < keys.length; i++) {
+            String key = keys[i];
+            long size = sizes.get(key);
+            String hash = io.github.truscdo.foldbackup.core.HashUtil.xxHash128Hex(
+                    key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String blobPath = "blobs/" + hash.substring(0, 2) + "/" + hash + ".zst";
+            manifest.addExtraFile(new FileEntry("file-" + i + "-" + key, hash, blobPath, size, size * 2));
+            totalCompressed += size;
+        }
+        manifest.getSummary().setExtraFilesTotal(keys.length);
+        manifest.getSummary().setTotalCompressedBytes(totalCompressed);
+        manifest.getSummary().setTotalUncompressedBytes(totalCompressed * 2);
+        return manifest;
     }
 }

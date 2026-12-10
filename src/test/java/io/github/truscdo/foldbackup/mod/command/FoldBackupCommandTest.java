@@ -361,7 +361,10 @@ class FoldBackupCommandTest {
         for (int i = 0; i < blobPaths.length; i++) {
             String path = blobPaths[i];
             long size = sizes.get(path);
-            manifest.addExtraFile(new FileEntry("f" + i + "-" + path, "h-" + path, path, size, size * 2));
+            String hash = io.github.truscdo.foldbackup.core.HashUtil.xxHash128Hex(
+                    path.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String canonicalPath = "blobs/" + hash.substring(0, 2) + "/" + hash + ".zst";
+            manifest.addExtraFile(new FileEntry("f" + i + "-" + path, hash, canonicalPath, size, size * 2));
             total += size;
         }
         manifest.getSummary().setExtraFilesTotal(blobPaths.length);

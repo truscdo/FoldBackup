@@ -1,10 +1,12 @@
 package io.github.truscdo.foldbackup.core.store;
 
+import io.github.truscdo.foldbackup.core.HashUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -20,16 +22,32 @@ class SnapshotStoreConcurrencyTest {
         return new SnapshotManifest("S-20260907_1200%02d".formatted(n), n, "world");
     }
 
+    private static String hexFor(String key) {
+        return HashUtil.xxHash128Hex(key.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String regionPath(String hash) {
+        return "blobs/" + hash.substring(0, 2) + "/" + hash + ".lrh";
+    }
+
+    private static String filePath(String hash) {
+        return "blobs/" + hash.substring(0, 2) + "/" + hash + ".zst";
+    }
+
     @Test
     void queriesAndInputManifestsCannotModifyCommittedState() throws Exception {
         SnapshotStore store = new SnapshotStore(root);
+        String rHash = hexFor("r");
+        String fHash = hexFor("f");
+        String rPath = regionPath(rHash);
+        String fPath = filePath(fHash);
         SnapshotManifest input = snapshot(0);
         input.getTags().add("original");
-        input.addRegion(new RegionEntry("r", "a", "blobs/r", 1, 2));
-        input.addExtraFile(new FileEntry("f", "c", "blobs/f", 3, 4));
+        input.addRegion(new RegionEntry("region/r.0.0.mca", rHash, rPath, 1, 2));
+        input.addExtraFile(new FileEntry("f", fHash, fPath, 3, 4));
         store.saveSnapshot(input);
         MetadataIndex view = store.getIndex();
-        List<SnapshotManifest> list = view.getSnapshots();
+        List<SnapshotHeader> list = view.getSnapshotHeaders();
         input.setWorldName("changed");
         input.getRegions().getFirst().setBlobPath("changed");
         SnapshotManifest query = store.loadSnapshot(snapshot(0).getEpochSeconds());
@@ -37,14 +55,13 @@ class SnapshotStoreConcurrencyTest {
         query.getRegions().getFirst().setBlobPath("changed");
         query.getExtraFiles().getFirst().setBlobPath("changed");
         query.getSummary().setNewBlobBytes(123);
-        list.getFirst().setSnapshotId("changed");
-        assertThrows(UnsupportedOperationException.class, () -> view.removeSnapshot(input.getEpochSeconds()));
-        assertThrows(UnsupportedOperationException.class, () -> view.getEntryHashes(input.getEpochSeconds()).clear());
+        assertThrows(UnsupportedOperationException.class, () -> list.clear());
+        assertThrows(UnsupportedOperationException.class, () -> list.getFirst().extraTags().clear());
         SnapshotManifest intact = store.loadSnapshot(input.getEpochSeconds());
         assertEquals("world", intact.getWorldName());
         assertEquals(List.of("original"), intact.getTags());
-        assertEquals("blobs/r", intact.getRegions().getFirst().getBlobPath());
-        assertEquals("blobs/f", intact.getExtraFiles().getFirst().getBlobPath());
+        assertEquals(rPath, intact.getRegions().getFirst().getBlobPath());
+        assertEquals(fPath, intact.getExtraFiles().getFirst().getBlobPath());
         assertEquals(0, intact.getSummary().getNewBlobBytes());
         store.deleteSnapshot(input.getEpochSeconds());
         assertEquals(1, view.snapshotCount());
@@ -59,13 +76,16 @@ class SnapshotStoreConcurrencyTest {
         first.saveSnapshot(snapshot(0));
         stale.saveSnapshot(snapshot(1));
         assertEquals(2, new SnapshotStore(root).listSnapshots().size());
-        Files.createDirectories(root.resolve("blobs"));
-        Files.writeString(root.resolve("blobs/live"), "live");
+        String liveHash = hexFor("live");
+        String liveRel = filePath(liveHash);
+        Path liveFile = root.resolve(liveRel);
+        Files.createDirectories(liveFile.getParent());
+        Files.writeString(liveFile, "live");
         SnapshotManifest live = snapshot(2);
-        live.addExtraFile(new FileEntry("f", "a", "blobs/live", 4, 4));
+        live.addExtraFile(new FileEntry("f", liveHash, liveRel, 4, 4));
         stale.saveSnapshot(live);
         first.collectGarbage();
-        assertTrue(Files.exists(root.resolve("blobs/live")));
+        assertTrue(Files.exists(liveFile));
         first.deleteSnapshot(snapshot(0).getEpochSeconds());
         assertEquals(List.of(live.getSnapshotId(), snapshot(1).getSnapshotId()),
                 new SnapshotStore(root).listSnapshots());
@@ -83,8 +103,8 @@ class SnapshotStoreConcurrencyTest {
                     start.await();
                     for (int i = 0; i < 10; i++) {
                         SnapshotManifest manifest = snapshot(offset + i);
-                        manifest.addExtraFile(new FileEntry("file", "hash-" + (offset + i),
-                                "blobs/" + (offset + i), 1, 1));
+                        String h = hexFor("hash-" + (offset + i));
+                        manifest.addExtraFile(new FileEntry("file", h, filePath(h), 1, 1));
                         store.saveSnapshot(manifest);
                         if (i % 2 == 0) store.deleteSnapshot(snapshot(offset + i).getEpochSeconds());
                     }
@@ -95,14 +115,11 @@ class SnapshotStoreConcurrencyTest {
                 start.await();
                 for (int i = 0; i < 1000; i++) {
                     MetadataIndex view = store.getIndex();
-                    List<SnapshotManifest> snapshots = view.getSnapshots();
-                    assertEquals(snapshots.size(), view.snapshotCount());
-                    for (SnapshotManifest sn : snapshots) {
-                        assertNotNull(view.loadSnapshot(sn.getEpochSeconds()));
-                        List<String> hashes = view.getEntryHashes(sn.getEpochSeconds());
-                        assertEquals(1, hashes.size());
-                        assertEquals(sn.getExtraFiles().getFirst().getBlobPath(),
-                                view.getMetadata(hashes.getFirst()).getBlobPath());
+                    List<SnapshotHeader> headers = view.getSnapshotHeaders();
+                    assertEquals(headers.size(), view.snapshotCount());
+                    for (SnapshotHeader h : headers) {
+                        assertEquals(h, view.findHeader(h.epochSeconds()));
+                        assertEquals(1, h.summary().extraFilesTotal());
                     }
                 }
                 return null;
@@ -121,18 +138,22 @@ class SnapshotStoreConcurrencyTest {
         try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
             Future<Integer> gc;
             try (SnapshotStore.WriteSession ignored = store.beginWrite()) {
-                Files.createDirectories(root.resolve("blobs"));
-                Files.writeString(root.resolve("blobs/pending"), "pending");
+                store.ensureInitialized();
+                String h0 = hexFor("pending");
+                String p0 = filePath(h0);
+                Path pendingFile = root.resolve(p0);
+                Files.createDirectories(pendingFile.getParent());
+                Files.writeString(pendingFile, "pending");
                 CountDownLatch started = new CountDownLatch(1);
                 gc = pool.submit(() -> { started.countDown(); return other.collectGarbage(); });
                 assertTrue(started.await(5, TimeUnit.SECONDS));
                 assertThrows(TimeoutException.class, () -> gc.get(200, TimeUnit.MILLISECONDS));
                 SnapshotManifest manifest = snapshot(0);
-                manifest.addExtraFile(new FileEntry("f", "a", "blobs/pending", 7, 7));
+                manifest.addExtraFile(new FileEntry("f", h0, p0, 7, 7));
                 store.saveSnapshot(manifest);
             }
             assertEquals(0, gc.get(5, TimeUnit.SECONDS));
-            assertTrue(Files.exists(root.resolve("blobs/pending")));
+            assertTrue(Files.exists(root.resolve(filePath(hexFor("pending")))));
             assertThrows(java.io.IOException.class, () -> store.saveSnapshot(snapshot(0)));
             pool.submit(() -> { other.saveSnapshot(snapshot(1)); return null; }).get(5, TimeUnit.SECONDS);
         }

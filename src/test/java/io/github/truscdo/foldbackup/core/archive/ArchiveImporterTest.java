@@ -273,6 +273,7 @@ class ArchiveImporterTest {
         Path sourceStore = temp.resolve("source-store");
         Path archiveDir = Files.createDirectory(temp.resolve("pinned-archive"));
         var store = new SnapshotStore(sourceStore);
+        store.ensureInitialized();
         var blobs = new BlobStore(sourceStore, 6);
         Region region = region(new byte[]{7});
         String regionHash = hash(region);

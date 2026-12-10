@@ -5,7 +5,6 @@ import io.github.truscdo.foldbackup.core.format.ChunkCoordinates;
 import io.github.truscdo.foldbackup.core.format.ChunkData;
 import io.github.truscdo.foldbackup.core.format.EntityRegionCodec;
 import io.github.truscdo.foldbackup.core.store.BlobStore;
-import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 import io.github.truscdo.foldbackup.core.store.SnapshotStore;
 
 import java.io.IOException;
@@ -106,14 +105,16 @@ public class ChunkRollbackCoordinator {
         Objects.requireNonNull(regionDir, "regionDir");
         Objects.requireNonNull(dimensionSubPath, "dimensionSubPath");
         Objects.requireNonNull(resolved, "resolved");
-        Objects.requireNonNull(resolved.manifest(), "resolved.manifest");
+        if (resolved.header() == null && resolved.manifest() == null) {
+            throw new NullPointerException("resolved snapshot metadata");
+        }
         Objects.requireNonNull(scope, "scope");
 
         // ── check target chunk exists in the snapshot ──
         if (resolved.chunk() == null) {
             return new ChunkRollbackResult(false,
                     "Chunk [" + chunkX + ", " + chunkZ
-                            + "] is empty in snapshot " + resolved.manifest().getSnapshotId());
+                            + "] is empty in snapshot " + resolved.snapshotId());
         }
         if (resolved.chunk().getX() != chunkX || resolved.chunk().getZ() != chunkZ) {
             throw new IllegalArgumentException("Resolved chunk coordinates ["
@@ -135,7 +136,7 @@ public class ChunkRollbackCoordinator {
         if (scope.includesBlocks()) {
             try {
                 poiChunk = ChunkRollbackSupport.resolvePoiChunk(
-                        resolved.manifest(), blobStore, chunkX, chunkZ, dimensionSubPath);
+                        resolved, blobStore, chunkX, chunkZ, dimensionSubPath);
             } catch (IOException e) {
                 return new ChunkRollbackResult(false, "POI data read failed: " + e.getMessage());
             }
@@ -162,7 +163,7 @@ public class ChunkRollbackCoordinator {
 
             McaRegionUpdate currentEntities = null;
             if (scope.includesEntities()) {
-                EntityPlan entityPlan = prepareEntityUpdate(writer, resolved.manifest(),
+                EntityPlan entityPlan = prepareEntityUpdate(writer, resolved,
                         chunkX, chunkZ, dimensionSubPath, entityFile, regionX, regionZ, gridIndex, nowSeconds, scope);
                 if (entityPlan.failed()) {
                     LogUtil.getLogger("foldbackup-entities").warn("Chunk [{}, {}]: {}",
@@ -187,18 +188,18 @@ public class ChunkRollbackCoordinator {
             return new ChunkRollbackResult(false, e.getMessage());
         }
 
-        String detail = formatDetail(scope, chunkX, chunkZ, resolved.manifest().getSnapshotId(),
+        String detail = formatDetail(scope, chunkX, chunkZ, resolved.snapshotId(),
                 regionX, regionZ, existed, entityReport, poiChunk, poiStaged);
         return new ChunkRollbackResult(true, detail);
     }
 
     private record EntityPlan(McaRegionUpdate update, String report, boolean failed, String failureMessage) {}
 
-    private EntityPlan prepareEntityUpdate(OfflineRollbackWriter writer, SnapshotManifest manifest,
+    private EntityPlan prepareEntityUpdate(OfflineRollbackWriter writer, ChunkRollbackSupport.ResolvedSnapshot resolved,
             int chunkX, int chunkZ, String dimensionSubPath, Path entityFile,
             int regionX, int regionZ, int gridIndex, int nowSeconds, RollbackScope scope) {
         try {
-            var recovery = ChunkRollbackSupport.recoverEntities(manifest, blobStore, chunkX, chunkZ, dimensionSubPath);
+            var recovery = ChunkRollbackSupport.recoverEntities(resolved, blobStore, chunkX, chunkZ, dimensionSubPath);
             if (recovery.preserveAll()) throw new IOException("Entity identity could not be determined; " + recovery.issues());
             var snapshot = recovery.snapshot();
             List<String> issues = new ArrayList<>(recovery.issues());

@@ -1,5 +1,6 @@
 package io.github.truscdo.foldbackup.core.cleanup;
 
+import io.github.truscdo.foldbackup.core.store.MetadataIndex;
 import io.github.truscdo.foldbackup.core.store.RepositoryLayout;
 import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 import io.github.truscdo.foldbackup.core.store.SnapshotReclamationEstimator;
@@ -12,6 +13,11 @@ import java.util.*;
 /** 写会话内采集：只统计 blobs/、index.db 和 index.db.tmp，不跟随符号链接。 */
 public record RepositoryUsage(long totalBytes, long indexBytes, long usableBytes) {
 
+    /** 基于冻结热核索引核验仓库用量（零清单物化，仅以存活快照引用的副本为真相源）。 */
+    public static RepositoryUsage read(Path root, MetadataIndex index) throws IOException {
+        return readWithExpectedBlobs(root, index.collectLiveBlobSizes());
+    }
+
     public static RepositoryUsage read(Path root, List<SnapshotManifest> snapshots) throws IOException {
         Map<String, Long> expectedBlobSizes;
         try {
@@ -19,6 +25,11 @@ public record RepositoryUsage(long totalBytes, long indexBytes, long usableBytes
         } catch (IllegalArgumentException e) {
             throw new IOException(e.getMessage(), e);
         }
+        return readWithExpectedBlobs(root, expectedBlobSizes);
+    }
+
+    private static RepositoryUsage readWithExpectedBlobs(Path root, Map<String, Long> expectedBlobSizes)
+            throws IOException {
 
         Set<String> foundReferencedBlobs = new HashSet<>();
         long total = 0;
