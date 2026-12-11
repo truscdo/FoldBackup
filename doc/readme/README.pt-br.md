@@ -4,7 +4,7 @@
 
 FoldBackup é uma ferramenta de backup de mundos para servidores Minecraft NeoForge. Ela oferece suporte a backups por snapshots automáticos e manuais, compactação em arquivos (archives), prévias de chunks históricos e restauração (rollback) de chunks.
 
-Os snapshots usam um esquema de deduplicação de conteúdo semelhante ao Git: cada backup registra apenas arquivos novos e alterados. Os arquivos de região são armazenados no formato LRH. Em um servidor de sobrevivência Minecraft 1.21.1 NeoForge com mais de 80 mods, um arquivo compactado criado no nível de compactação 19 pode ter apenas um terço do tamanho original do mundo.
+Os snapshots usam um esquema de deduplicação de conteúdo semelhante ao Git, aprimorado com deduplicação adaptada às características dos salvamentos de Minecraft: cada backup registra apenas arquivos novos e alterados, e os arquivos de região são compactados no formato LRH. Em um servidor de sobrevivência Minecraft 1.21.1 NeoForge com mais de 80 mods, um arquivo compactado criado no nível de compactação 19 pode ter apenas um terço do tamanho original do mundo.
 
 O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferramenta independente. Ele fornece uma interface de linha de comando (CLI) e um menu interativo (TUI), permitindo usar seus recursos enquanto o servidor está offline.
 
@@ -25,11 +25,11 @@ O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferram
 
 - **Backups online**: Agende backups com base no tempo online dos jogadores, acione-os manualmente ou faça backup do mundo opcionalmente quando o servidor iniciar ou parar.
 - **Backups offline**: Faça backup de mundos usando a TUI ou a CLI sem iniciar o jogo.
-- **Deduplicação de conteúdo**: Conteúdos inalterados não ocupam espaço adicional em um novo snapshot.
+- **Deduplicação de conteúdo**: Conteúdos inalterados não ocupam espaço adicional em um novo snapshot, tratando falhas de correspondência causadas por reordenação de setores de chunks do Minecraft, migração de chunks entre `.mca` e `.mcc`, alterações nos timestamps do cabeçalho de chunks em `.mca` e casos semelhantes.
 - **Gerenciamento de snapshots**: Consulte o resumo de espaço do repositório e o espaço único, compartilhado e recuperável acumulado de cada snapshot, fixe snapshots importantes (`pin`) para protegê-los da limpeza automática, estime o espaço a liberar antes da exclusão em lote e configure a limpeza automática.
 - **Prévias e restauração de chunks**: Visualize como um chunk era em um snapshot anterior e restaure um único chunk de um snapshot selecionado para o mundo; também é possível restaurar chunks diretamente no salvamento usando a CLI sem iniciar o jogo, ajudando a resolver chunks problemáticos ou travamentos causados por entidades demais.
 - **Restauração completa rápida**: Ao exportar um snapshot como um mundo de Minecraft, se já existir um salvamento na localização de destino, as partes inalteradas são ignoradas para acelerar o processo de restauração.
-- **Compactação em arquivos (Archives)**: Crie arquivos completos ou diferenciais de alta compactação para distribuição ou armazenamento, que podem ser restaurados como um mundo de Minecraft ou importados para um repositório de snapshots; em servidores, os arquivos diferenciais permitem transferir apenas as partes alteradas do mundo para editar o mapa localmente.
+- **Compactação em arquivos (Archives)**: Crie arquivos completos ou arquivos diferenciais em nível de chunk de alta compactação para distribuição ou armazenamento, que podem ser restaurados como um mundo de Minecraft ou importados para um repositório de snapshots; em servidores, os arquivos diferenciais permitem transferir apenas as partes alteradas do mundo para editar o mapa localmente.
 
 > [!NOTE]
 > **Diferença entre Snapshots e Arquivos (Archives)**:

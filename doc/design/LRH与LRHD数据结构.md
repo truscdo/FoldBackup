@@ -51,7 +51,7 @@ contentHash = XXH3-128(
 )
 ```
 
-时间戳不参与内容哈希。Region blob 直接以这里计算的 `contentHash` 寻址；普通文件独立按原始字节哈希寻址。
+时间戳不参与内容哈希。Region blob 直接以这里计算的 `contentHash` 寻址；非region文件独立按内容哈希（`sourceHash`）寻址。
 
 | 部分 | 当前 `LrhFormat.read()` 的检查 |
 | --- | --- |
@@ -73,7 +73,7 @@ contentHash = XXH3-128(
 
 ### 2.1 目标与布局
 
-解码布局采用未压缩的动态区块索引，放在数据区前。Region 只作为坐标和顺序分组。快照身份及基线关系由外层 `snapshot.bin` 管理，LRHD 文件头只保存压缩和索引元数据。通过元数据哈希保护文件头和完整索引，通过逐区块哈希与 Zstd checksum 保护 NBT。
+解码布局采用未压缩的动态区块索引，放在数据区前。Region 只作为坐标和顺序分组。快照标识及基线关系由外层 `snapshot.bin` 管理，LRHD 文件头只保存压缩和索引元数据。通过元数据哈希保护文件头和完整索引，通过逐区块哈希与 Zstd checksum 保护 NBT。
 
 ```text
 解码布局
@@ -148,7 +148,7 @@ contentHash = XXH3-128(
 | 状态 | length | timestamp | chunkHash | 恢复行为 |
 | --- | --- | --- | --- | --- |
 | 替换 | 大于 0 | 目标区块时间戳 | NBT 哈希 | 写入新增或修改后的区块 |
-| 删除 | 0 | 目标空槽时间戳 | 全零 | 移除基础区块 |
+| 删除 | 0 | 目标空槽时间戳 | 全零 | 移除基线区块 |
 
 同一 Region 内的记录按 `slotIndex` 严格递增，不允许重复。索引不保存未变化记录。
 

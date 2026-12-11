@@ -4,7 +4,7 @@
 
 FoldBackup es una herramienta de copias de seguridad de mundos para servidores de Minecraft con NeoForge. Admite copias de seguridad por instantáneas automáticas y manuales, compresión en archivos de respaldo, vistas previas de chunks históricos y restauración de chunks.
 
-Las instantáneas utilizan un esquema de deduplicación de contenido similar a Git: cada copia de seguridad registra únicamente los archivos nuevos y modificados. Los archivos de región se almacenan en formato LRH. En un servidor de supervivencia de Minecraft 1.21.1 con NeoForge y más de 80 mods, un archivo comprimido creado con el nivel de compresión 19 puede ocupar tan solo un tercio del tamaño original del mundo.
+Las instantáneas utilizan un esquema de deduplicación de contenido similar a Git, ampliado con deduplicación adaptada a las características de las partidas guardadas de Minecraft: cada copia de seguridad registra únicamente los archivos nuevos y modificados, y los archivos de región se comprimen en formato LRH. En un servidor de supervivencia de Minecraft 1.21.1 con NeoForge y más de 80 mods, un archivo comprimido creado con el nivel de compresión 19 puede ocupar tan solo un tercio del tamaño original del mundo.
 
 El mismo archivo JAR puede instalarse como un mod de NeoForge o ejecutarse como una herramienta independiente. Ofrece una interfaz de línea de comandos (CLI) y un menú interactivo (TUI) para poder usar sus funciones mientras el servidor está apagado.
 
@@ -25,11 +25,11 @@ El mismo archivo JAR puede instalarse como un mod de NeoForge o ejecutarse como 
 
 - **Copias de seguridad en línea**: Programa copias de seguridad basadas en el tiempo con jugadores conectados, inícialas manualmente o realiza copias opcionales al iniciar o detener el servidor.
 - **Copias de seguridad sin conexión**: Crea copias de seguridad de mundos con la TUI o la CLI sin iniciar el juego.
-- **Deduplicación de contenido**: El contenido sin cambios no ocupa espacio adicional en una nueva instantánea.
+- **Deduplicación de contenido**: El contenido sin cambios no ocupa espacio adicional en una nueva instantánea, y maneja los fallos de coincidencia provocados por la reordenación de sectores de chunks en Minecraft, la migración de chunks entre `.mca` y `.mcc`, los cambios en las marcas de tiempo de la cabecera de chunks de `.mca` y casos similares.
 - **Gestión de instantáneas**: Consulta el resumen de espacio del repositorio y el espacio único, compartido y recuperable acumulado de cada instantánea, fija instantáneas importantes (`pin`) para protegerlas de la limpieza automática, estima el espacio a liberar antes de la eliminación por lotes y configura la limpieza automática.
 - **Vista previa y restauración de chunks**: Previsualiza cómo se veía un chunk en una instantánea anterior y restaura un único chunk de la instantánea seleccionada en el mundo; también puedes restaurar chunks directamente en una partida guardada mediante la CLI sin iniciar el juego, útil para resolver chunks problemáticos o cierres inesperados causados por demasiadas entidades.
 - **Restauración completa rápida**: Al exportar una instantánea como un mundo de Minecraft, si ya existe una partida guardada en la ubicación de destino, se omiten las partes sin cambios para acelerar el proceso de restauración.
-- **Compresión en archivos (Archives)**: Crea archivos completos o diferenciales de alta compresión para distribución o almacenamiento, que pueden restaurarse como un mundo de Minecraft o importarse a un repositorio de instantáneas; en servidores, los archivos diferenciales permiten transferir únicamente las partes modificadas del mundo para editar el mapa localmente.
+- **Compresión en archivos (Archives)**: Crea archivos completos o archivos diferenciales a nivel de chunk de alta compresión para distribución o almacenamiento, que pueden restaurarse como un mundo de Minecraft o importarse a un repositorio de instantáneas; en servidores, los archivos diferenciales permiten transferir únicamente las partes modificadas del mundo para editar el mapa localmente.
 
 > [!NOTE]
 > **Diferencia entre instantáneas (Snapshots) y archivos (Archives)**:

@@ -4,7 +4,7 @@ English | [简体中文](doc/readme/README.zh.md) | [Español](doc/readme/README
 
 FoldBackup is a world backup tool for Minecraft NeoForge servers. It supports automatic and manual snapshot backups, archive compression, historical chunk previews, and chunk rollback.
 
-Snapshots use a Git-like content deduplication scheme: each backup records only new and changed files. Region files are stored in LRH format. On a Minecraft 1.21.1 NeoForge survival server with more than 80 mods, an archive created at compression level 19 can be as small as one-third of the original world size.
+Snapshots use a Git-like content deduplication scheme, enhanced with deduplication tailored to Minecraft save characteristics: each backup records only new and changed files, and Region files are compressed in LRH format. On a Minecraft 1.21.1 NeoForge survival server with more than 80 mods, an archive created at compression level 19 can be as small as one-third of the original world size.
 
 The same JAR can be installed as a NeoForge mod or run as a standalone tool. It provides a command-line interface (CLI) and an interactive menu (TUI), so you can use its features while the server is offline.
 
@@ -25,11 +25,11 @@ The same JAR can be installed as a NeoForge mod or run as a standalone tool. It 
 
 - **Online backups**: Schedule backups based on player online time, trigger them manually, or optionally back up the world when the server starts or stops.
 - **Offline backups**: Back up worlds using the TUI or CLI without starting the game.
-- **Content deduplication**: Unchanged content takes no additional space in a new snapshot.
+- **Content deduplication**: Unchanged content takes no additional space in a new snapshot, and it handles deduplication misses caused by Minecraft chunk sector reordering, chunk migration between `.mca` and `.mcc`, `.mca` chunk header timestamp changes, and similar changes.
 - **Snapshot management**: Inspect repository space summaries and each snapshot's unique, shared, and cumulative reclaimable space, pin important snapshots to protect them from automatic cleanup, estimate space reclaimed before batch deletion, and configure automatic cleanup.
 - **Chunk previews and rollback**: Preview how a chunk looked in an earlier snapshot and restore a single chunk from a selected snapshot into the world; roll back chunks directly in a save using the CLI without starting the game, helping resolve problematic chunks or crashes caused by too many entities.
 - **Fast full rollback**: When exporting a snapshot as a Minecraft world, if a world save already exists at the target location, unchanged parts are skipped to speed up the rollback process.
-- **Archive compression**: Create high-compression full or differential archives for distribution or storage, and restore them as a Minecraft world or import them into a snapshot repository; for servers, differential archives let you transfer only the changed parts of the world so you can edit the map locally.
+- **Archive compression**: Create high-compression full or chunk-level differential archives for distribution or storage, and restore them as a Minecraft world or import them into a snapshot repository; for servers, differential archives let you transfer only the changed parts of the world so you can edit the map locally.
 
 > [!NOTE]
 > **Difference between Snapshots and Archives**:

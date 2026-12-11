@@ -4,7 +4,7 @@
 
 FoldBackup 是面向 Minecraft NeoForge 服务端的世界备份工具，支持自动与手动`快照备份`、`归档压缩`、`历史区块预览`和`区块回档`。
 
-快照的储存使用了与 Git 类似的内容去重方案，每次备份仅记录更改和新增的文件，同时使用 LRH 格式储存 Region 文件。在 1.21.1 NeoForge 80+ Mod 生存服中，压缩等级为 19 时的`归档`文件可以做到仅为原存档的三分之一大小。
+快照的储存使用了与 Git 类似的内容去重方案，在此基础上增加了针对MC游戏存档特性的去重处理，每次备份仅记录更改和新增的非region文件与 region 文件，同时使用 LRH 格式压缩 Region 文件。在 1.21.1 NeoForge 80+ Mod 生存服中，压缩等级为 19 时的`归档`文件可以做到仅为原游戏存档的三分之一大小。
 
 同一个 JAR 既可以安装为 NeoForge 模组，也可以作为独立工具运行，提供独立命令行（CLI）和交互菜单（TUI），方便在服务器关闭时使用功能。
 
@@ -24,18 +24,18 @@ FoldBackup 是面向 Minecraft NeoForge 服务端的世界备份工具，支持�
 ## 主要功能
 
 - **在线备份**：按玩家在线时间定时备份，支持手动触发，以及可选的启动、关闭时备份
-- **离线备份**: 可以在不启动游戏的情况下使用 TUI 或者 CLI 备份存档
-- **内容去重**：新建快照的未变化内容不占用空间
-- **快照管理**：查看仓库空间摘要及每个快照的独占空间、共享空间与累计可清空间，支持保留（Pin）重要快照免受自动清理删除、在批量删除前预估可释放空间，以及可配置的自动清理
-- **区块预览与回档**：在游戏中预览区块历史景象，允许指定快照中的单个区块恢复到世界中；可以在不启动游戏的情况下使用 CLI 对存档进行区块回档，用于解决异常区块或者实体过多导致游戏崩溃的问题
+- **离线备份**：可以在不启动游戏的情况下使用 TUI 或者 CLI 备份游戏存档
+- **内容去重**：新建快照的未变化内容不占用空间，并且处理了 MC 区块扇区重排、区块在 .mca 与 .mcc 之间迁移、.mca 区块头时间戳改变等导致的命中失效
+- **快照管理**：查看快照仓库空间摘要及每个快照的独占空间、共享空间与累计可清空间，支持为重要快照开启快照保护（`PIN`）以豁免自动清理、在批量删除前预估可释放空间，以及可配置的自动清理
+- **区块预览与回档**：在游戏中预览区块历史景象，允许指定快照中的单个区块恢复到世界中；可以在不启动游戏的情况下使用 CLI 对游戏存档进行区块回档，用于解决异常区块或者实体过多导致游戏崩溃的问题
 - **快速全量回档**：将快照导出为 Minecraft 游戏存档时，如果指定的位置已存在游戏存档，会跳过不变的部分加速回档过程
-- **归档压缩**：可以创建高压缩率的完整归档或差分归档用于分发或储存，归档文件可以恢复为游戏存档或导入到快照仓库；对于服务器场景，可以通过差分归档仅传输存档的更改部分，在本地实现地图编辑
+- **归档压缩**：可以创建高压缩率的完整归档或区块级的差分归档用于分发或储存，归档文件可以回档为游戏存档或导入归档到快照仓库；对于服务器场景，可以通过差分归档仅传输游戏存档的更改部分，在本地实现地图编辑
 
 > [!NOTE]
 > **快照（Snapshot）与归档（Archive）的区别**：
 >
 > - **快照**：日常高频自动/手动备份，增量去重存储在本地仓库中，用于快速回档、导出和单区块恢复。
-> - **归档**：面向高压缩率的独立压缩文件（支持完整归档与差分归档），适合异地冷备、跨机器同步或分发存档。
+> - **归档**：面向高压缩率的独立压缩文件（支持完整归档与差分归档），适合异地冷备、跨机器同步或分发游戏存档。
 
 ### LRH 与 Linear
 
@@ -56,9 +56,9 @@ FoldBackup 是面向 Minecraft NeoForge 服务端的世界备份工具，支持�
    /foldbackup list
    ```
 
-   单机存档即使未开启作弊，主机玩家也能使用这些命令；通过局域网加入的其它玩家不能使用。
+   单机游戏存档即使未开启作弊，主机玩家也能使用这些命令；通过局域网加入的其它玩家不能使用。
 
-默认备份目录是服务端运行目录下的 `foldbackups/`，可以通过 `general.backupPath` 修改。服务器直接以此目录做为仓库，单机则使用 `foldbackups/<存档目录名>`，每个存档各自持有独立仓库。
+默认快照仓库目录是服务端运行目录下的 `foldbackups/`，可以通过 `general.backupPath` 修改。专用服务器直接以此目录作为快照仓库，单机则使用 `foldbackups/<游戏存档目录名>`，每个游戏存档各自持有独立快照仓库。
 
 默认开启自动备份，间隔按有玩家在线时的累计时间计算。手动备份也受最小备份间隔限制，需要跳过该间隔时可以使用 `/foldbackup backup --force`。
 
@@ -73,13 +73,13 @@ FoldBackup 是面向 Minecraft NeoForge 服务端的世界备份工具，支持�
 > # 服务器 foldbackups/
 > java -jar ../mods/foldbackup-<版本>.jar extract
 >
-> # 单机 foldbackups/<存档目录名>
+> # 单机 foldbackups/<游戏存档目录名>
 > java -jar ../../mods/foldbackup-<版本>.jar extract
 > ```
 >
-> 命令默认参数都是以当前目录为目标世界的仓库目录（专用服务器为 `foldbackups/`，单机为 `foldbackups/<存档目录名>`）为默认值，如果运行位置不同，需要修改对应参数。
+> 命令默认参数都是以当前目录为目标游戏存档的快照仓库目录（专用服务器为 `foldbackups/`，单机为 `foldbackups/<游戏存档目录名>`）为默认值，如果运行位置不同，需要修改对应参数。
 
-**离线备份前必须先关闭服务端或退出单机存档。**
+**离线备份前必须先关闭服务端或退出单机游戏存档。**
 
 **使用 CLI 创建快照：**
 
@@ -93,28 +93,28 @@ java -jar ../mods/foldbackup-<版本>.jar snapshot create --world ../world \
   --exclude "cache/"
 ```
 
-- `--world <目录>`：必填，指向游戏存档根目录。
+- `--world <目录>`：必填，指向游戏存档目录。
 - `--exclude <glob>`：可选，可重复传入，在默认过滤规则基础上追加排除项。
 
 **使用 TUI 创建快照：**
 
-在仓库目录运行 `java -jar ../mods/foldbackup-<版本>.jar tui`（或启动脚本），选择菜单 **`6. Create snapshot from world`**，按提示依次输入：
+在快照仓库目录运行 `java -jar ../mods/foldbackup-<版本>.jar tui`（或启动脚本），选择菜单 **`6. Create snapshot from world`**，按提示依次输入：
 
-1. **世界目录**：输入存档根目录路径（直接回车返回主菜单）。
+1. **游戏存档目录**：输入游戏存档目录路径（直接回车返回主菜单）。
 2. **额外排除规则**：界面会先列出默认保护规则；如需追加，可在单行以逗号分隔输入多条规则（兼容 `{a,b}`，例如 `**/DistantHorizons.sqlite, cache/`），直接回车表示不追加，`0` 返回上一步，规则非法时会原地提示重输。
 3. **线程数**：输入正整数，直接回车自动选择，`0` 返回上一步。
 
 **文件过滤规则说明：**
 
 - 离线创建快照固定保留 4 条核心默认规则：`**/session.lock`、`**/backups`、`**/.backups`、`**/*.wip`（与 Mod 默认配置不同，离线模式默认不排除 `**/DistantHorizons.sqlite`，如需排除请按上述方式手动追加）。
-- 规则按世界目录内的相对路径匹配，路径分隔符使用 `/` 且**不能以 `/` 开头**（例如写 `backups/` 而非 `/backups/`）；支持 `*`、`**`、`?`、`[...]`、`{a,b}`。
+- 规则按游戏存档目录内的相对路径匹配，路径分隔符使用 `/` 且**不能以 `/` 开头**（例如写 `backups/` 而非 `/backups/`）；支持 `*`、`**`、`?`、`[...]`、`{a,b}`。
 - 匹配目录时会跳过整个子目录树；以 `/` 结尾的规则（如 `cache/`）仅匹配目录，不匹配同名文件。空规则、前导 `/` 或非法 glob 语法会直接报错中止。
 
 </details>
 
 ### 快速启动 TUI
 
-如果希望少敲命令，可以把下面的脚本保存到仓库目录，命名为 `foldbackup-tui.bat` 或 `foldbackup-tui.sh`（Linux 下需 `chmod +x`）。脚本会依次在自身所在目录、`../mods`、`../../mods` 中查找 JAR，并自动导出运行库。
+如果希望少敲命令，可以把下面的脚本保存到快照仓库目录，命名为 `foldbackup-tui.bat` 或 `foldbackup-tui.sh`（Linux 下需 `chmod +x`）。脚本会依次在自身所在目录、`../mods`、`../../mods` 中查找 JAR，并自动导出运行库。
 
 <details>
 <summary>点击展开 Windows 启动脚本（<code>foldbackup-tui.bat</code>）</summary>
@@ -207,11 +207,11 @@ exec java -jar "$JAR" tui --snapshot-root "$SCRIPT_DIR" --archive-root "$SCRIPT_
 > # 服务器 foldbackups/
 > java -jar ../mods/foldbackup-<版本>.jar extract
 >
-> # 单机 foldbackups/<存档目录名>
+> # 单机 foldbackups/<游戏存档目录名>
 > java -jar ../../mods/foldbackup-<版本>.jar extract
 > ```
 >
-> 命令默认参数都是以当前目录为目标世界的仓库目录（专用服务器为 `foldbackups/`，单机为 `foldbackups/<存档目录名>`）为默认值，如果运行位置不同，需要修改对应参数。
+> 命令默认参数都是以当前目录为目标游戏存档的快照仓库目录（专用服务器为 `foldbackups/`，单机为 `foldbackups/<游戏存档目录名>`）为默认值，如果运行位置不同，需要修改对应参数。
 
 **离线回档前必须先关闭服务端。**
 
@@ -227,7 +227,7 @@ java -jar ../mods/foldbackup-<版本>.jar snapshot list
 java -jar ../mods/foldbackup-<版本>.jar snapshot rollback <快照ID> --world ../world --chunk <区块X> <区块Z> [--scope <all|blocks|entities>]
 ```
 
-`--world` 指向目标维度目录：`1.21.x` 及更早版本中主世界使用存档根目录、下界使用 `../world/DIM-1`、末地使用 `../world/DIM1`；`26.1+` 原版维度位于 `../world/dimensions/minecraft/overworld`（或 `the_nether` / `the_end`），自定义维度使用其 `dimensions/<命名空间>/<路径>` 目录。`--chunk` 接收有符号整数区块坐标，不是方块坐标。`--scope` 默认为 `all`，也可指定为 `blocks`（仅地形、方块实体与 POI）或 `entities`（仅实体）。CLI 会在执行前要求确认；可追加 `--yes` 跳过确认。
+`--world` 指向目标维度目录：`1.21.x` 及更早版本中主世界使用游戏存档目录、下界使用 `../world/DIM-1`、末地使用 `../world/DIM1`；`26.1+` 原版维度位于 `../world/dimensions/minecraft/overworld`（或 `the_nether` / `the_end`），自定义维度使用其 `dimensions/<命名空间>/<路径>` 目录。`--chunk` 接收有符号整数区块坐标，不是方块坐标。`--scope` 默认为 `all`，也可指定为 `blocks`（仅地形、方块实体与 POI）或 `entities`（仅实体）。CLI 会在执行前要求确认；可追加 `--yes` 跳过确认。
 
 默认情况下，CLI 会恢复目标区块的地形、方块实体、可恢复的实体数据，以及快照中该区块的兴趣点（POI）数据，包括票据占用状态；不会恢复玩家数据或世界级配置。
 
@@ -235,7 +235,7 @@ java -jar ../mods/foldbackup-<版本>.jar snapshot rollback <快照ID> --world .
 
 ### 整体回档
 
-因为性能问题，暂不支持在游戏内进行整体回档，但是可以使用 TUI 或者 CLI 对整个存档进行回档。
+因为性能问题，暂不支持在游戏内进行整体回档，但是可以使用 TUI 或者 CLI 对整个游戏存档进行回档。
 
 > TUI 或者 CLI 运行前需要先导出随 JAR 打包的运行库（这个设计是为了避免 Mod 与 CLI 的依赖冲突），然后再运行 TUI 或者 CLI （如果使用TUI快速启动脚本，则可以忽略）。
 >
@@ -243,36 +243,36 @@ java -jar ../mods/foldbackup-<版本>.jar snapshot rollback <快照ID> --world .
 > # 服务器 foldbackups/
 > java -jar ../mods/foldbackup-<版本>.jar extract
 >
-> # 单机 foldbackups/<存档目录名>
+> # 单机 foldbackups/<游戏存档目录名>
 > java -jar ../../mods/foldbackup-<版本>.jar extract
 > ```
 >
-> 命令默认参数都是以当前目录为目标世界的仓库目录（专用服务器为 `foldbackups/`，单机为 `foldbackups/<存档目录名>`）为默认值，如果运行位置不同，需要修改对应参数。
+> 命令默认参数都是以当前目录为目标游戏存档的快照仓库目录（专用服务器为 `foldbackups/`，单机为 `foldbackups/<游戏存档目录名>`）为默认值，如果运行位置不同，需要修改对应参数。
 
 ```bash
 # 服务器 foldbackups/
 java -jar ../mods/foldbackup-<版本>.jar tui
 
-# 单机 foldbackups/<存档目录名>
+# 单机 foldbackups/<游戏存档目录名>
 java -jar ../../mods/foldbackup-<版本>.jar tui
 ```
 
-在菜单中选择“2. Export world files”（导出世界文件），按提示选择快照、导出为目录还是 ZIP，再输入输出路径。路径可以直接回车使用默认值（`world-export/<快照ID>`，ZIP 为同名 `.zip`）。
+在菜单中选择“2. Export world files”（导出快照为游戏存档），按提示选择快照、导出为游戏存档目录还是 ZIP，再输入输出路径。路径可以直接回车使用默认值（`world-export/<快照ID>`，ZIP 为同名 `.zip`）。
 
 > [!IMPORTANT]
 > 导出到正在使用的游戏存档目录进行回档前，**请先停止服务器**。
 
-导出为目录时，目标可以指向已有的游戏存档：程序只更新与快照不同的文件，相同的文件会进行跳过。导出前会进行检查，检查完成后选择“1 = overwrite”会保留存档中多出的文件，选择“2 = delete extra”会删除这些文件，使存档与快照完全一致。之后的线程数提示可以直接回车使用默认设置。
+导出为游戏存档目录时，目标可以指向已有的游戏存档：程序只更新与快照不同的文件，相同的文件会进行跳过。导出前会进行检查，检查完成后选择“1 = overwrite”会保留目标目录中多出的文件，选择“2 = delete extra”会删除这些文件，使游戏存档与快照完全一致。之后的线程数提示可以直接回车使用默认设置。
 
-CLI 也可以完成同样的导出：`snapshot export <快照ID> --output <目录>`。`--zip` 导出 ZIP；目录导出可加 `--delete-extra` 删除多出的内容；`--dry-run` 只输出统计，不写入也不删除。
+CLI 也可以完成同样的导出快照为游戏存档：`snapshot export <快照ID> --output <目录>`。`--zip` 导出 ZIP；导出为游戏存档目录可加 `--delete-extra` 删除多出的内容；`--dry-run` 只输出统计，不写入也不删除。
 
 ### 完整归档与差分归档
 
-归档用于储存和分发存档，以高压缩率为目标，性能占用较大，因此仅提供CLI和TUI实现。
+归档用于储存和分发游戏存档，以高压缩率为目标，性能占用较大，因此仅提供CLI和TUI实现。
 
-创建归档前需要有对应的快照，可以在游戏内备份，也可以用TUI或CLI创建。在TUI主菜单选择“5. Create archive”（创建归档），选择快照和归档类型即可；差分归档需要选择一个更早的快照作为对比基准，只保存变化的部分。
+创建归档前需要有对应的快照，可以在游戏内备份，也可以用TUI或CLI创建。在TUI主菜单选择“5. Create archive”（创建归档），选择快照和归档类型即可；差分归档需要选择一个更早的快照作为对比基线，只保存变化的部分。
 
-归档可以恢复为游戏存档（TUI 主菜单为“7. Restore as world files”）或者导入为快照仓库中的快照。恢复为存档时如果目标位置已有游戏存档，同样会以游戏存档为基础进行更新，选择“delete extra”会删除归档中不存在的文件。将归档作为存档分发方案时，可以将mod与tui启动脚本一起打包（脚本内容见上方说明）。
+归档可以回档为游戏存档（TUI 主菜单为“7. Restore as world files”）或者导入归档到快照仓库（TUI 主菜单为“8. Import into online backup”）。回档为游戏存档时如果目标位置已有游戏存档，同样会以该游戏存档为基础进行更新，选择“delete extra”会删除归档中不存在的文件。将归档作为游戏存档分发方案时，可以将mod与tui启动脚本一起打包（脚本内容见上方说明）。
 
 归档格式与游戏版本无关，对于mod不支持的版本，也可以使用CLI或者TUI进行压缩。
 
@@ -286,8 +286,8 @@ CLI 也可以完成同样的导出：`snapshot export <快照ID> --output <目�
 | `/foldbackup status` | 查看任务状态 |
 | `/foldbackup info <快照ID>` | 查看快照详情与当前独占/共享空间分布 |
 | `/foldbackup delete [--dry-run] <id1> [id2 ...]` | 删除一个或多个快照，或加 `--dry-run` 预估可释放空间 |
-| `/foldbackup pin <快照ID>` | 保留快照，防止被自动清理或手动删除 |
-| `/foldbackup unpin <快照ID>` | 取消快照的保留保护 |
+| `/foldbackup pin <快照ID>` | 为快照开启快照保护（`PIN`），防止被自动清理或手动删除 |
+| `/foldbackup unpin <快照ID>` | 取消快照的快照保护（`PIN`） |
 | `/foldbackup preview from <快照ID> [at <x> <z>]` | 预览当前维度的历史区块（省略坐标时默认当前区块） |
 | `/foldbackup preview exit` | 结束预览 |
 | `/foldbackup rollback chunk from <快照ID> [at <x> <z>]` | 回档当前维度的单个区块（省略坐标时默认当前区块） |
@@ -304,11 +304,11 @@ CLI 也可以完成同样的导出：`snapshot export <快照ID> --output <目�
 | --- | --- | --- |
 | `总占用` | `Stored` | 仓库实际磁盘占用（去重后的数据块 + `index.db` 索引文件） |
 | `独占` / `共享 (全局)` | `Unique` / `Shared [All]` | 仅被单个快照引用 / 被多个快照共用的空间；全局(All)为被全部快照共同引用的基础数据 |
-| `保留 (独占)` | `Pinned (Unique)` | 已保留快照数量，以及仅由保留快照集合独占的空间 |
+| `保留 (独占)` | `Pinned (Unique)` | 已开启快照保护（`PIN`）的快照数量，以及仅由受保护快照集合独占的空间 |
 | — | `Logical (saved %)` | 未跨快照去重时的压缩体积总和，以及去重节省比例 |
 | `大小` | `Size` | 该快照自身的压缩体积（不等于删除它可释放的空间） |
 | `独占`（行内） | `Unique`（列） | 单独删除该快照可立即释放的空间 |
-| `累计可清` / `[PIN]` | `Reclaim` / `-` | 按自动清理顺序，从最旧的未保留快照起连续删到当前行（跳过 `[PIN]`）总共可释放的空间 |
+| `累计可清` / `[PIN]` | `Reclaim` / `-` | 按自动清理顺序，从最旧的未受保护快照起连续删到当前行（跳过 `[PIN]`）总共可释放的空间 |
 
 **TUI `1. List snapshots`（与 CLI `snapshot list` 相同）示例：**
 
@@ -325,7 +325,7 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 5  S-20260901_100000        2026-09-01 10:00:00      120     80  180.0M   50.0M    50.0M
 ```
 
-- **交互与分页**：Mod 每页 10 条，玩家在聊天栏中悬停快照行可查看时间、区域数与额外文件数，点击可直接运行 `/foldbackup info <快照ID>`，多页时底部显示可点击翻页栏；TUI 每页 15 条，超过 1 页时底部提示翻页按键（导出、删除、保留、创建归档等选择界面使用 `# / ID / Date / Size / Unique` 精简表）。
+- **交互与分页**：Mod 每页 10 条，玩家在聊天栏中悬停快照行可查看时间、区域数与额外文件数，点击可直接运行 `/foldbackup info <快照ID>`，多页时底部显示可点击翻页栏；TUI 每页 15 条，超过 1 页时底部提示翻页按键（导出为游戏存档、删除、快照保护、创建归档等选择界面使用 `# / ID / Date / Size / Unique` 精简表）。
 - **批量删除预估**：需要删除任意组合的快照时，可用 `/foldbackup delete --dry-run`、CLI `snapshot delete --dry-run` 或 TUI 删除确认界面查看精确释放量。
 
 </details>
@@ -337,7 +337,7 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 | 配置 | 默认值 | 含义 |
 | --- | --- | --- |
 | `general.enabled` | `true` | 开启自动备份（包括定时、启动时与关闭时备份；关闭后仍可使用手动 `/foldbackup backup` 命令） |
-| `general.backupPath` | `./foldbackups` | 相对于服务端运行目录的备份根，也支持绝对路径。专用服务器直接以它为仓库；单机在其下按存档目录名各建一个仓库 |
+| `general.backupPath` | `./foldbackups` | 相对于服务端运行目录的快照仓库路径，也支持绝对路径。专用服务器直接以它作为快照仓库；单机在其下按游戏存档目录名各建一个快照仓库 |
 | `general.compressionLevel` | `6` | Zstd 压缩级别，范围 1–22 |
 | `scheduling.intervalMinutes` | `30` | 自动备份的玩家在线时间累计间隔，单位分钟 |
 | `scheduling.minIntervalMinutes` | `10` | 两次备份的最小墙钟间隔，单位分钟 |
@@ -355,11 +355,11 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 | `localization.autoDetectPlayerLanguage` | `true` | 玩家上报的语言受支持时按其显示 |
 
 > [!WARNING]
-> **自动清理可能删除全部未保留的快照。** 默认只限制仓库容量（50 GiB）与剩余空间（5 GiB），因此自动清理可能为满足这两个目标而删除较新的快照。
+> **自动清理可能删除全部未受保护的快照。** 默认只限制仓库容量（50 GiB）与剩余空间（5 GiB），因此自动清理可能为满足这两个目标而删除较新的快照。
 >
-> 重要快照可使用 `/foldbackup pin <快照ID>`（或通过 CLI / TUI）加以保护；三个清理限制均设为 0 时禁用自动删除，也可以通过 `retention.enabled` 关闭自动清理。
+> 重要快照可使用 `/foldbackup pin <快照ID>`（或通过 CLI / TUI）开启快照保护；三个清理限制均设为 0 时禁用自动删除，也可以通过 `retention.enabled` 关闭自动清理。
 
-`general.excludePatterns` 按世界目录内的相对路径匹配，路径分隔符使用 `/` 且不能带前导 `/`。默认排除 `**/session.lock`、`**/backups`、`**/.backups`、`**/*.wip` 和 `**/DistantHorizons.sqlite`；匹配目录时会排除整个子目录树，以 `/` 结尾的规则（如 `backups/`）仅匹配目录。离线 CLI / TUI 创建快照时的过滤选项见上方「创建备份」。
+`general.excludePatterns` 按游戏存档目录内的相对路径匹配，路径分隔符使用 `/` 且不能带前导 `/`。默认排除 `**/session.lock`、`**/backups`、`**/.backups`、`**/*.wip` 和 `**/DistantHorizons.sqlite`；匹配目录时会排除整个子目录树，以 `/` 结尾的规则（如 `backups/`）仅匹配目录。离线 CLI / TUI 创建快照时的过滤选项见上方「创建备份」。
 
 ## 许可证与致谢
 
