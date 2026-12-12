@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 世界级运行时容器：一个仓库根对应的全部运行状态。
+ * 世界级运行时容器：单个游戏存档快照仓库对应的全部运行状态。
  * <p>
  * 集合了仓库、调度器、执行器与该世界的后台线程池。切换世界时整体替换：
  * 启动事件构造新实例并一次性发布，停止事件关停并丢弃。
@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 返回 {@code NOT_INITIALIZED}，世界仍可正常进入。
  * <p>
  * 失败分两类：仓库被其它进程占用（{@link RepositoryBusyException}）时保留后台重试，
- * 由服务器线程每刻调用 {@link #tickBackendInit()} 驱动，打开成功后自动把协调器挂到
+ * 由服务器线程每个 tick 调用 {@link #tickBackendInit()} 驱动，打开成功后自动把协调器挂到
  * 执行器上；仓库损坏、权限或空间不足则判定为不可恢复，本次运行内不再重试。
  * <p>
  * 不引用 NeoForge 类型，但依赖 Minecraft 服务器对象，因此不纳入单元测试；
@@ -79,7 +79,7 @@ public final class WorldRuntime {
     private volatile boolean repositoryReady;
     /** 仓库打不开且重试没有意义（损坏、权限、空间不足等）。 */
     private volatile boolean repositoryFailurePermanent;
-    /** 下一次后台重试的时刻，{@link System#nanoTime()} 时间系。 */
+    /** 下一次后台重试的时刻，{@link System#nanoTime()} 单调时钟基准。 */
     private volatile long nextRepositoryRetryNanos;
     private final AtomicBoolean repositoryRetryInFlight = new AtomicBoolean();
     /** 持久化计时状态已读取；只在服务器线程上写入。 */
@@ -91,8 +91,8 @@ public final class WorldRuntime {
      * 构造并初始化世界运行时。
      *
      * @param server          当前服务器
-     * @param baseRoot        备份根
-     * @param worldSavePath   世界存档根目录
+     * @param baseRoot        全局备份目录
+     * @param worldSavePath   游戏存档目录
      * @param dedicatedServer 是否为专用服务器
      * @param config          配置
      * @param taskRegistry    共享的任务注册表
@@ -126,14 +126,14 @@ public final class WorldRuntime {
     }
 
     /**
-     * 服务器线程每刻调用：仓库因被另一进程占用而没打开时，在后台线程上重试。
+     * 服务器线程每个 tick 调用：仓库因被另一进程占用而没打开时，在后台线程上重试。
      * <p>
-     * 已就绪时只补读一次计时状态，之后每刻只是一次 volatile 读；
+     * 已就绪时只补读一次计时状态，之后每个 tick 只是一次 volatile 读；
      * 已判定不可恢复或已关停时直接返回。
      */
     public void tickBackendInit() {
         if (repositoryReady) {
-            // 后台重试成功后的第一个刻：计时状态在服务器线程补读，避免跨线程写入。
+            // 后台重试成功后的首个 tick：计时状态在服务器线程补读，避免跨线程写入。
             initSchedulerOnce();
             return;
         }
@@ -214,7 +214,7 @@ public final class WorldRuntime {
     /**
      * 读取持久化的计时状态；只在服务器线程上执行一次。
      * <p>
-     * 仓库被占用时构造期读不到，重试成功后的第一个刻补读；重试不会覆盖已经
+     * 仓库被占用时构造期读不到，重试成功后的首个 tick 补读；重试不会覆盖已经
      * 累积的在线时间。已有持久化记录时，必须在任何 {@code triggerBackup} 之前
      * 完成，否则记录会被当作“无记录”，从而跳过最小备份间隔。
      */
@@ -303,7 +303,7 @@ public final class WorldRuntime {
     }
 
     /**
-     * 在备份执行器线程上批量异步删除快照；单次任务、单次写锁提交与单次孤儿块 GC。
+     * 在备份执行器线程上批量异步删除快照；单次任务、单次写锁提交与单次无引用数据 GC。
      */
     public CompletableFuture<BlobMaintenance.GcResult> deleteSnapshotsAsync(Collection<Long> epochSeconds) {
         List<Long> epochs = List.copyOf(epochSeconds);
@@ -337,7 +337,7 @@ public final class WorldRuntime {
     }
 
     /**
-     * 在备份执行器线程上异步更新快照的保留状态；与仓库读写串行化。
+     * 在备份执行器线程上异步更新快照保护状态；与仓库读写串行化。
      */
     public CompletableFuture<Boolean> setPinnedAsync(long epochSeconds, boolean pinned) {
         SnapshotStore store = snapshotStore;
@@ -378,12 +378,12 @@ public final class WorldRuntime {
         return server;
     }
 
-    /** 本世界的仓库根。 */
+    /** 当前游戏存档的快照仓库目录。 */
     public Path repoRoot() {
         return repoRoot;
     }
 
-    /** 世界存档根目录。 */
+    /** 游戏存档目录。 */
     public Path worldSavePath() {
         return worldSavePath;
     }

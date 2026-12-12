@@ -24,11 +24,11 @@ public final class ArchiveTarScanner {
     private ArchiveTarScanner() {
     }
 
-    /** 归档根下的一个 tar 及其解析出的元数据。 */
+    /** 归档目录下的一个 tar 及其解析出的元数据。 */
     public record ArchiveTarInfo(Path tar, String fileName, ArchiveSnapshot meta, long size) {
     }
 
-    /** 已解析出的目标归档与其所需基线归档路径；全量归档的 {@code diffTar} 为 {@code null}。 */
+    /** 已解析出的目标归档与其所需基准归档路径；全量归档的 {@code diffTar} 为 {@code null}。 */
     record ResolvedArchive(Path fullTar, Path diffTar) {
         boolean isDiff() {
             return diffTar != null;
@@ -36,7 +36,7 @@ public final class ArchiveTarScanner {
     }
 
     /**
-     * 目标/基线归档定位失败异常，标记是否属于归档根目录不可用（供校验器区分是否带文件名前缀）。
+     * 目标/基准归档定位失败异常，标记是否属于归档目录不可用（供校验器区分是否带文件名前缀）。
      */
     static final class ArchiveResolutionException extends IOException {
         final boolean rootError;
@@ -52,13 +52,13 @@ public final class ArchiveTarScanner {
         }
     }
 
-    /** 解析单个归档（full 直接返回自身；diff 自动定位其基线 full 归档）。 */
+    /** 解析单个归档（full 直接返回自身；diff 自动定位其基准 full 归档）。 */
     static ResolvedArchive resolveArchive(Path archiveRoot, Path archiveFile) throws IOException {
         return resolveArchive(archiveRoot, archiveFile, null);
     }
 
     /**
-     * 解析单个归档及其基线；若提供 {@code tarSupplier}，仅在定位差分归档基线时按需获取目录扫描结果。
+     * 解析单个归档及其基准；若提供 {@code tarSupplier}，仅在定位差分归档基准时按需获取目录扫描结果。
      */
     static ResolvedArchive resolveArchive(Path archiveRoot, Path archiveFile,
             Supplier<List<ArchiveTarInfo>> tarSupplier) throws IOException {
@@ -106,7 +106,7 @@ public final class ArchiveTarScanner {
     }
 
     /**
-     * 扫描归档根下所有 {@code .tar}，解析 snapshot.bin，按 Epoch 秒倒序（最新在前）。
+     * 扫描归档目录下所有 {@code .tar}，解析 snapshot.bin，按 Epoch 秒倒序（最新在前）。
      * 目录不存在或为空时返回空列表。
      */
     public static List<ArchiveTarInfo> scan(Path archiveRoot) {

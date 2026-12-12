@@ -90,7 +90,7 @@ public class BlobMaintenance {
 
     /**
      * 删除原子存储操作遗留的临时文件（Mod 打开仓库时调用，扫描整个仓库根目录）。
-     * 与写后只清 {@code blobs/} 孤儿文件的 {@link #deleteOrphansDetailed(Set)} 时段及作用域互补，
+     * 与写后只清 {@code blobs/} 无引用数据的 {@link #deleteOrphansDetailed(Set)} 时段及作用域互补，
      * 二者通过 {@link BackupDirectoryLock} 互斥。
      *
      * @throws RepositoryBusyException 仓库正被另一方占用，调用方应稍后重试

@@ -3,7 +3,7 @@ package io.github.truscdo.foldbackup.core.rollback;
 import java.util.Map;
 import java.util.Objects;
 
-/** 数据差异统计：按身份与值比较，不依赖 Minecraft 注册表。 */
+/** 数据差异统计：按键与值比较，不依赖 Minecraft 注册表。 */
 public final class PreviewDifference {
     private PreviewDifference() {}
     public record Counts(int added, int removed, int changed) {

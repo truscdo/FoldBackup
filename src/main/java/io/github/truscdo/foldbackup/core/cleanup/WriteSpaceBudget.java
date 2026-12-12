@@ -4,7 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** 写入期间只监测，不运行 GC。失败为粘性状态，扫描器不能吞掉写入失败后提交快照。 */
+/** 写入期间只监测，不运行 GC。失败状态一旦触发即保持不变，扫描器不能吞掉写入失败后提交快照。 */
 public final class WriteSpaceBudget {
     public static final long SAFETY_BYTES = 1024L * 1024;
     @FunctionalInterface public interface SpaceProbe { long usableBytes() throws IOException; }

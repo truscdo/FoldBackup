@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>
  * {@link ChunkRollbackSupport#resolveSnapshot} 和
  * {@link ChunkRollbackSupport#resolveChunk} 的测试需要真实的
- * {@link SnapshotStore}/{@link BlobStore} 及临时备份根目录；
+ * {@link SnapshotStore}/{@link BlobStore} 及临时快照仓库目录；
  * 这些测试在 {@link ChunkRollbackCoordinatorTest} 中覆盖。
  */
 class ChunkRollbackSupportTest {

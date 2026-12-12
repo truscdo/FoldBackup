@@ -13,9 +13,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 以在线快照为基线：清单来自 {@link SnapshotManifest}，内容来自 {@link BlobStore}。
+ * 以快照仓库中的快照为基准：清单来自 {@link SnapshotManifest}，内容来自 {@link BlobStore}。
  * <p>
- * 只做对象存在性判断与按需读取，不做全量校验：基线内容在对应 full 归档导入时已逐字节落盘并
+ * 只做对象存在性判断与按需读取，不做全量校验：基准内容在对应 full 归档导入时已逐字节落盘并
  * 校验过，这里再读一遍只是同一份字节的第二次读取。
  * <p>
  * blob 缺失时按“对象不存在”处理而不是抛错——由调用方给出带路径与来源的明确报错。

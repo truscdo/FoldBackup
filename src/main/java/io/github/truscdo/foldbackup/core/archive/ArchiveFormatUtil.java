@@ -9,12 +9,12 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * 归档共享解析与基线报错工具。
+ * 归档共享解析与基准报错工具。
  * <p>
  * 供 CLI、TUI 与校验/导入流程复用：
  * <ul>
  * <li>{@link #readSnapshot} — 读取 tar 内 {@code snapshot.bin}</li>
- * <li>{@link #expectedFullName} / {@link #baselineArchiveErrorMessage} — 归档基线与冲突消息</li>
+ * <li>{@link #expectedFullName} / {@link #baselineArchiveErrorMessage} — 归档基准与冲突消息</li>
  * </ul>
  */
 public final class ArchiveFormatUtil {
@@ -70,12 +70,12 @@ public final class ArchiveFormatUtil {
                 && error.getMessage().startsWith(CONFLICTING_FULL_PREFIX);
     }
 
-    /** 根据基线 Epoch 秒推导期望的完整归档文件名。 */
+    /** 根据基准 Epoch 秒推导期望的完整归档文件名。 */
     public static String expectedFullName(long baseEpoch) {
         return ArchiveCreator.fullTarName(SnapshotStore.generateSnapshotId(baseEpoch));
     }
 
-    /** 构造差分归档缺失或同 Epoch 基线冲突时的统一提示信息。 */
+    /** 构造差分归档缺失或同 Epoch 基准冲突时的统一提示信息。 */
     public static String baselineArchiveErrorMessage(long baseEpoch, IOException cause) {
         String expected = expectedFullName(baseEpoch);
         if (isConflictingFullError(cause)) {

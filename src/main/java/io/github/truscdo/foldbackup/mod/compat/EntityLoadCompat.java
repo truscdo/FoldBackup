@@ -7,7 +7,7 @@ import net.minecraft.world.entity.EntityType;
 
 import java.util.Optional;
 
-/** 跨 MC 版本的实体 NBT 反序列化适配器（1.21.1 基线实现）。 */
+/** 跨 MC 版本的实体 NBT 反序列化适配器（1.21.1 默认实现）。 */
 final class EntityLoadCompat {
     private EntityLoadCompat() {}
 

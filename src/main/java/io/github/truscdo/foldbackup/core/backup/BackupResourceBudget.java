@@ -6,7 +6,7 @@ import io.github.truscdo.foldbackup.core.format.ZstdDecompressionMemory;
 /**
  * 全仓线程/内存配额的唯一来源。
  *
- * <p>各站点只提供输入（预算、预留、每 worker 内存、处理器数、请求线程数），
+ * <p>各调用点只提供输入（预算、预留、每 worker 内存、处理器数、请求线程数），
  * {@link #regionQuota} 是唯一做除法与 min 链的地方；调用点拿到 {@link RegionQuota} 后原样使用，
  * 不再自行收窄。两类预算口径也集中在此：离线 = {@code ArchiveDefaults.exportMemoryBudget()}，
  * 在线 = {@link #memoryBudgetBytes}。</p>
@@ -70,9 +70,9 @@ public final class BackupResourceBudget {
     }
 
     /**
-     * 「读取 LRH 帧并重压」路径每 worker 的内存（字节）：源解码上下文 + 目标压缩上下文。
+     * 「读取 LRH 帧并重压缩」路径每 worker 的内存（字节）：源解码上下文 + 目标压缩上下文。
      * <p>
-     * 这类 worker 在解码源帧的同时持有压缩上下文（合并导入、归档重压），
+     * 这类 worker 在解码源帧的同时持有压缩上下文（合并导入、归档重压缩），
      * 只算压缩侧会低估。</p>
      *
      * @param compressLevel    目标 LRH 的压缩级别

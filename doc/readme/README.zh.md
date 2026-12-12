@@ -270,7 +270,7 @@ CLI 也可以完成同样的导出快照为游戏存档：`snapshot export <快�
 
 归档用于储存和分发游戏存档，以高压缩率为目标，性能占用较大，因此仅提供CLI和TUI实现。
 
-创建归档前需要有对应的快照，可以在游戏内备份，也可以用TUI或CLI创建。在TUI主菜单选择“5. Create archive”（创建归档），选择快照和归档类型即可；差分归档需要选择一个更早的快照作为对比基线，只保存变化的部分。
+创建归档前需要有对应的快照，可以在游戏内备份，也可以用TUI或CLI创建。在TUI主菜单选择“5. Create archive”（创建归档），选择快照和归档类型即可；差分归档需要选择一个更早的快照作为对比基准，只保存变化的部分。
 
 归档可以回档为游戏存档（TUI 主菜单为“7. Restore as world files”）或者导入归档到快照仓库（TUI 主菜单为“8. Import into online backup”）。回档为游戏存档时如果目标位置已有游戏存档，同样会以该游戏存档为基础进行更新，选择“delete extra”会删除归档中不存在的文件。将归档作为游戏存档分发方案时，可以将mod与tui启动脚本一起打包（脚本内容见上方说明）。
 
@@ -304,7 +304,7 @@ CLI 也可以完成同样的导出快照为游戏存档：`snapshot export <快�
 | --- | --- | --- |
 | `总占用` | `Stored` | 仓库实际磁盘占用（去重后的数据块 + `index.db` 索引文件） |
 | `独占` / `共享 (全局)` | `Unique` / `Shared [All]` | 仅被单个快照引用 / 被多个快照共用的空间；全局(All)为被全部快照共同引用的基础数据 |
-| `保留 (独占)` | `Pinned (Unique)` | 已开启快照保护（`PIN`）的快照数量，以及仅由受保护快照集合独占的空间 |
+| `快照保护 (独占)` | `Pinned (Unique)` | 已开启快照保护（`PIN`）的快照数量，以及仅由受保护快照集合独占的空间 |
 | — | `Logical (saved %)` | 未跨快照去重时的压缩体积总和，以及去重节省比例 |
 | `大小` | `Size` | 该快照自身的压缩体积（不等于删除它可释放的空间） |
 | `独占`（行内） | `Unique`（列） | 单独删除该快照可立即释放的空间 |
@@ -340,7 +340,7 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 | `general.backupPath` | `./foldbackups` | 相对于服务端运行目录的快照仓库路径，也支持绝对路径。专用服务器直接以它作为快照仓库；单机在其下按游戏存档目录名各建一个快照仓库 |
 | `general.compressionLevel` | `6` | Zstd 压缩级别，范围 1–22 |
 | `scheduling.intervalMinutes` | `30` | 自动备份的玩家在线时间累计间隔，单位分钟 |
-| `scheduling.minIntervalMinutes` | `10` | 两次备份的最小墙钟间隔，单位分钟 |
+| `scheduling.minIntervalMinutes` | `10` | 两次备份的最小现实时间间隔，单位分钟 |
 | `scheduling.savePauseStallSeconds` | `300` | 世界扫描无进展多少秒后中止备份并恢复自动保存；0 表示不检查 |
 | `scheduling.backupOnStart` | `false` | 启动时备份 |
 | `scheduling.backupOnStop` | `false` | 关闭时备份 |

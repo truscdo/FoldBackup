@@ -22,7 +22,7 @@ class ProgressThrottlerTest {
         assertTrue(throttler.allowProgress(new ProgressEvent("Scan", 2, 4, "c.mca")));
         assertFalse(throttler.allowProgress(new ProgressEvent("Scan", 3, 4, "d.mca")));
 
-        // 完成帧与阶段切换必须穿透时间窗
+        // 完成帧与阶段切换必须绕过时间窗
         assertTrue(throttler.allowProgress(new ProgressEvent("Scan", 4, 4, "d.mca")));
         assertTrue(throttler.allowProgress(new ProgressEvent("Commit", 0, 1, "")));
     }
@@ -39,7 +39,7 @@ class ProgressThrottlerTest {
         clock.addAndGet(10_000_000_000L);
         assertFalse(throttler.allowMessage("Preparing snapshot", true));
 
-        // 阶段切换到新文案时，force=true 可立刻穿透
+        // 阶段切换到新文案时，force=true 可绕过时间窗立即放行
         assertTrue(throttler.allowMessage("Committing snapshot", true));
 
         // 时间窗未满且 force=false 时拦住非强制消息

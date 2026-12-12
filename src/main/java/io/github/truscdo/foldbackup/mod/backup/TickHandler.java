@@ -11,7 +11,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 处理备份调度和进度日志的服务器刻更新事件。
+ * 处理备份调度和进度日志的服务器 tick 更新事件。
  * <p>
  * 委托给 {@link BackupScheduler#shouldTrigger(boolean)} 决定何时启动计划备份，
  * 并通过 {@link ProgressThrottler} 对任务进度日志消息进行限速与去重，以免刷屏服务器日志。
@@ -56,7 +56,7 @@ public class TickHandler {
 
     /**
      * 推进定时备份调度：自动备份关闭时直接跳过，避免继续累积在线时间；
-     * 仅在真正受理启动时记录触发日志，冷却跳过在同一等待周期内按边沿只记录一次，避免重复刷屏。
+     * 仅在真正受理启动时记录触发日志，冷却跳过在同一等待周期内仅在首次进入时记录一次，避免重复刷屏。
      */
     static void tickScheduledBackup(BackupScheduler scheduler, BackupExecutor executor,
             boolean autoBackupEnabled, boolean hasPlayers, long nowMillis) {

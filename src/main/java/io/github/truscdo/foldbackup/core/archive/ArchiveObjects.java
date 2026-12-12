@@ -20,9 +20,9 @@ final class ArchiveObjects {
     }
 
     /**
-     * 从 {@code prefix + hash + suffix} 形式的条目名取出内容身份。
+     * 从 {@code prefix + hash + suffix} 形式的条目名取出内容哈希。
      *
-     * @throws IOException 名称不符合内容对象路径格式，或身份不是 32 位小写十六进制
+     * @throws IOException 名称不符合内容对象路径格式，或哈希不是 32 位小写十六进制
      */
     static String hashOf(String name, String prefix, String suffix) throws IOException {
         if (!name.startsWith(prefix) || !name.endsWith(suffix))

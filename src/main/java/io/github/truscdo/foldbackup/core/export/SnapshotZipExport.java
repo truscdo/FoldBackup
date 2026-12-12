@@ -21,7 +21,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
- * 把在线快照导出为单个存档 ZIP，CLI 与 TUI 共用同一套实现。
+ * 把快照导出为单个游戏存档 ZIP，CLI 与 TUI 共用同一套实现。
  * <p>
  * 世界先重建在目标 ZIP 同目录的暂存目录里，复用 {@link RestoreOperation} 的写入骨架，
  * 然后整棵目录打包并原子替换目标文件。暂存目录每次都是新建的，因此没有需要检查、
@@ -55,7 +55,7 @@ public final class SnapshotZipExport {
     /**
      * 导出指定快照为 ZIP。
      *
-     * @param snapshots    在线快照库
+     * @param snapshots    快照仓库
      * @param blobs        内容 blob 库
      * @param snapshotId   快照 ID
      * @param requestedOutput 目标 ZIP 路径，缺少 {@code .zip} 时自动补全

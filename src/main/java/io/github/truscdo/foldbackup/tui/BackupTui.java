@@ -31,7 +31,7 @@ import java.util.function.Consumer;
  * 提供编号菜单界面，用于列出和导出快照，无需记住 CLI 参数。
  * 可由用户按 README 提供的内容创建启动脚本，或直接运行 {@code tui} 子命令。
  * <p>
- * 两个根目录（在线备份根与归档根）均由调用方显式指定且不允许为空，
+ * 两个根目录（快照仓库目录与归档目录）均由调用方显式指定且不允许为空，
  * 仓库在选择操作后才初始化。
  */
 public class BackupTui {
@@ -80,7 +80,7 @@ public class BackupTui {
     // ──────────────────────────────────────────────
 
     /**
-     * TUI 入口——接收调用方指定的在线备份根与归档根，两者都必须提供。
+     * TUI 入口——接收调用方指定的快照仓库目录与归档目录，两者都必须提供。
      * 由 {@code BackupCli} 在 {@code tui} 分发时调用。
      */
     public static void launch(Path root, Path archiveRoot) {
@@ -467,7 +467,7 @@ public class BackupTui {
     }
 
     // ──────────────────────────────────────────────
-    // 保留 / 取消保留
+    // 开启 / 取消快照保护
     // ──────────────────────────────────────────────
 
     private void togglePinSnapshot(StoreContext store) {

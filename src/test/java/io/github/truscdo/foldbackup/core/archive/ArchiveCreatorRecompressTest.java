@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 全量导出重压缩（level 19）与多线程并行测试：
- * round-trip 保真（含 timestamps）、contentHash 不变、verbatim vs 重压
+ * round-trip 保真（含 timestamps）、contentHash 不变、verbatim vs 重压缩
  * 内容一致、多线程结果确定性。
  */
 class ArchiveCreatorRecompressTest {

@@ -35,7 +35,7 @@ class BackupProgressNotifierTest {
         notifier.pushProgress(status, null);
         assertEquals(1, messages.size());
 
-        // 刚过 100ms 即切换阶段到 PreparingSnapshot：立刻穿透推送
+        // 刚过 100ms 即切换阶段到 PreparingSnapshot：绕过时间窗立即推送
         clock.addAndGet(100_000_000L);
         status.setStepProgress(new BackupStep.PreparingSnapshot(new ScanStats(2, 1, 0, 0)));
         notifier.pushProgress(status, null);
@@ -49,7 +49,7 @@ class BackupProgressNotifierTest {
         }
         assertEquals(2, messages.size(), "unchanged PreparingSnapshot must not spam players");
 
-        // 切换到 CommittingSnapshot：再次穿透推送一次
+        // 切换到 CommittingSnapshot：再次绕过时间窗推送一次
         status.setStepProgress(new BackupStep.CommittingSnapshot("S-20261116_100000"));
         notifier.pushProgress(status, null);
         assertEquals(3, messages.size());

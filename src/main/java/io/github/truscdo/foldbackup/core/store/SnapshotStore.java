@@ -253,8 +253,8 @@ public class SnapshotStore {
     }
 
     /**
-     * 更新快照的保留状态（幂等）；状态未变时跳过写盘并返回 {@code false}。
-     * 在 v2 仓库下直接复用热池引用并原样拷贝已压缩冷帧切片，不解压也不重压冷帧。
+     * 更新快照的保护状态（幂等）；状态未变时跳过写盘并返回 {@code false}。
+     * 在 v2 仓库下直接复用热池引用并原样拷贝已压缩冷帧切片，不解压也不重压缩冷帧。
      */
     public boolean setPinned(long epochSeconds, boolean pinned) throws IOException {
         try (WriteSession ignored = beginWrite()) {
@@ -480,12 +480,12 @@ public class SnapshotStore {
         metadataIndex = indexStore.saveFull(compacted.hotIndex(), compacted.coldData(), prevGen, upgradingFromV1);
     }
 
-    /** 从索引删除一个快照，并回收不再引用的 metadata 与 blob；返回 GC 结果以暴露未清净状态。 */
+    /** 从索引删除一个快照，并回收不再引用的 metadata 与 blob；返回 GC 结果以暴露清理未完成状态。 */
     public BlobMaintenance.GcResult deleteSnapshot(long epochSeconds) throws IOException {
         return deleteSnapshots(List.of(epochSeconds));
     }
 
-    /** 批量删除快照并执行一次联合 GC 与 blob 垃圾回收；返回 GC 结果以暴露未清净状态。 */
+    /** 批量删除快照并执行一次联合 GC 与 blob 垃圾回收；返回 GC 结果以暴露清理未完成状态。 */
     public BlobMaintenance.GcResult deleteSnapshots(Collection<Long> snapshotEpochs) throws IOException {
         try (WriteSession ignored = beginWrite()) {
             for (long epoch : snapshotEpochs) {

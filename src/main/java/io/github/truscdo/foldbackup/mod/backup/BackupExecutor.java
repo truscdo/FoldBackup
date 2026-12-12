@@ -26,11 +26,11 @@ import java.util.function.LongSupplier;
 /**
  * 执行备份周期并防护并发执行。
  * <p>
- * 每个备份路径都通过一个单一关卡，该关卡强制执行最小墙钟间隔和"已在运行"检查。
+ * 每个备份路径都通过统一前置检查，强制执行最小现实时间间隔和"已在运行"检查。
  * 成功时重置 {@link BackupScheduler} 状态。
  * <p>
  * 备份开始前关闭世界自动保存，扫描完成后立即恢复；扫描期间由
- * {@link SavePauseLease} 记录进展。服务器线程每刻调用 {@link #checkSavePause()}，
+ * {@link SavePauseLease} 记录进展。服务器线程每个 tick 调用 {@link #checkSavePause()}，
  * 超过运行开始时取好的停滞阈值没有进展，就中止本次备份并强制恢复保存，
  * 避免自动保存无限期关闭。
  * <p>
@@ -262,7 +262,7 @@ public class BackupExecutor {
     private void scheduleRun(Run run) {
         try {
             // 阈值在运行开始时取一次快照：整次运行共用一个判定标准，
-            // 也避免每刻在 tick 路径上读配置。放在暂停之前读，
+            // 也避免每个 tick 都在路径上读配置。放在暂停之前读，
             // 读失败时世界保存状态还没有被改动。
             run.stallMillis = savePauseTimeoutMillis.getAsLong();
             prepareWorldForBackup();
@@ -311,7 +311,7 @@ public class BackupExecutor {
 
     /**
      * 把恢复保存排到服务器线程。
-     * 已被中止的运行由中止路径负责恢复，这里跳过，避免踩到下一次备份。
+     * 已被中止的运行由中止路径负责恢复，这里跳过，避免干扰下一次备份。
      */
     private void restoreSavingAfterScanOnMainThread(Run run) {
         mainThread.execute(() -> {
@@ -424,7 +424,7 @@ public class BackupExecutor {
     // --- 看门狗 ---
 
     /**
-     * 服务器线程每刻调用：暂停保存期间长时间没有进展时中止本次备份。
+     * 服务器线程每个 tick 调用：暂停保存期间长时间没有进展时中止本次备份。
      * 没有进行中的备份时只做一次 volatile 读；阈值用运行开始时的快照，
      * 这里不访问配置。
      */
@@ -522,7 +522,7 @@ public class BackupExecutor {
     // --- 内部方法 ---
 
     /**
-     * 备份成功但因保留快照导致仓库超出容量上限时，向具备管理权限的在线玩家推送告警。
+     * 备份成功但因存在受保护快照导致仓库超出容量上限时，向具备管理权限的在线玩家推送告警。
      * 必须在服务器线程上调用。
      */
     private void notifyAdminsIfCapacityOverLimit(Run run) {

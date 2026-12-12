@@ -9,7 +9,7 @@ import java.util.function.LongSupplier;
  * 统一的进度与状态消息节流器。
  * <p>
  * 集中收敛进度渲染、备份扫描心跳、服务端任务日志与玩家聊天进度推送的限流策略，
- * 统一使用单调时钟（纳秒）避免受墙钟跳变影响。所有方法均为线程安全。
+ * 统一使用单调时钟（纳秒）避免受系统时间跳变影响。所有方法均为线程安全。
  */
 public final class ProgressThrottler {
 
@@ -44,7 +44,7 @@ public final class ProgressThrottler {
     /**
      * 判断结构化进度事件是否应当放行渲染。
      * <p>
-     * 阶段切换、阶段首条非空条目与阶段完成（{@code completed == total}）会穿透时间窗立即放行；
+     * 阶段切换、阶段首条非空条目与阶段完成（{@code completed == total}）会绕过时间窗立即放行；
      * 若开启内容去重，仅对同阶段、非终态且尚未到达时间窗或完全重复内容生效。
      */
     public synchronized boolean allowProgress(ProgressEvent event) {

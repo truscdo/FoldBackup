@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 官方逐级推导值：zstd v1.5.6 {@code lib/compress/clevels.h} 的
  * {@code ZSTD_defaultCParameters[0]} 代入官方 wiki 的分项公式。
  * <p>
- * 这些是硬编码表的回归护栏 —— 若数值变动，必须能追到官方表或公式的变更。
+ * 这些是硬编码表的防回归基准校验 —— 若数值变动，必须能追到官方表或公式的变更。
  */
 class ZstdCompressionMemoryTest {
 

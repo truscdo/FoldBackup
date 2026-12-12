@@ -17,7 +17,7 @@ import java.util.function.LongSupplier;
  * <p>
  * 特性：
  * <ul>
- * <li>通过 {@link ProgressThrottler} 实现阶段切换、首条条目与完成帧穿透的 1 秒节流；</li>
+ * <li>通过 {@link ProgressThrottler} 实现阶段切换、首条条目与完成帧绕过时间窗的 1 秒节流；</li>
  * <li>可选 1 秒守护心跳，确保大任务在耗时单步（重压缩/索引提交/GC）期间秒表持续跳动；</li>
  * <li>关联标准流时自动注册到 {@link ConsoleOutputCoordinator}，避免日志与 {@code \r} 进度行交错。</li>
  * </ul>

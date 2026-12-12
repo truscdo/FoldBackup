@@ -13,7 +13,7 @@ import java.util.Map;
 /**
  * 一次扫描得到的归档库视图：每个 tar 及其 {@code snapshot.bin}，按 Epoch 升序，full 已按 Epoch 去重。
  * <p>
- * 扫描避免全目录反复遍历与按 diff 重扫；差异归档只依赖在线快照不重开 full 归档，
+ * 扫描避免全目录反复遍历与按 diff 重扫；差分归档只依赖快照仓库不重开 full 归档，
  * 但导入 full 归档本身时仍会通过 {@link ArchiveBaseline} 读取其对象索引与 {@code snapshot.bin}。
  * <p>
  * 同 Epoch 多份 full 归档：{@code snapshot.bin} 字节一致时按文件名排序保留第一份并给出警告；

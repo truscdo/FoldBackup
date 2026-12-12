@@ -70,7 +70,7 @@ CLI 与 TUI 调用同一组归档核心服务。
 ```text
 打开归档并建立恢复计划
 ├─ TarIndex 顺序扫描 TAR 头部，记录条目位置和长度
-├─ 校验 snapshot.bin、归档路径及差分归档基线
+├─ 校验 snapshot.bin、归档路径及差分归档基准
 └─ 建立 Region 与非region文件清单
 
 LRH
@@ -88,7 +88,7 @@ LRHD
 ├─ LRHD worker pool：每个 LRHD 使用一个顺序 reader 消费单个连续 Zstd 帧
 │  ├─ 按索引顺序把当前 Region 的区块变化写入暂存
 │  └─ 每完成一个 Region 暂存，就将该 Region 交给 Region worker pool
-├─ Region worker pool：并行合并基线 LRH 与对应 Region 的差分
+├─ Region worker pool：并行合并基准 LRH 与对应 Region 的差分
 │  └─ 校验替换区块哈希并合并 Region
 │     ├─ 回档为游戏存档：校验后写入目标同目录临时文件并改名
 │     └─ 导入归档到快照库：暂存完整 LRH blob
@@ -101,20 +101,20 @@ LRHD
 - **LRH 解码与校验：**`LrhFormat.read` 按长度表顺序流式解压全部 1024 个槽位，并将每槽 NBT 字节交给下游 consumer，不缓存完整 Region。读取过程校验 LRH 签名 / 版本、压缩帧长度、槽位长度、帧是否恰好由长度表覆盖、尾部签名，以及基于 NBT 和长度表计算的 contentHash。
 - **回档为游戏存档：**只为需要写入的 Region 建立任务，每个 Region 独立运行。`McaStreamWriter` 逐区块生成标准 MCA，超过 MCA 扇区限制的区块写为 MCC。MCA/MCC 直接写入目标目录下的同目录临时文件，内容哈希校验通过后原子改名落地。已落地的条目不回滚；失败时丢弃当前条目的临时文件。归档整体的完整性校验属于 `archive verify`；回档只校验它实际消费到的帧与区块，不因未写入的区域单独读取归档。
 - **导入完整归档到快照库：**完整归档的 Region 按 `contentHash` 共享 LRH 对象。非region文件按内容哈希（`sourceHash`）共享压缩对象。清单中的源文件属性随快照保存；所有对象完成后才提交快照清单。
-- **带 LRHD 时：**每个 LRHD reader 按索引顺序消费单个连续 Zstd 帧，将当前 Region 的替换区块暂存到系统临时目录下的独立文件，再交给 Region worker 与基线 LRH 并行合并。reader 与 Region worker 共用有界在途窗口和磁盘 I/O 预算；暂存文件只保留待处理或正在处理的替换区块，不缓存完整 Region。替换区块在消费时逐块校验哈希，失败立即终止。回档为游戏存档只打开存在待写入区域的帧，帧一旦打开就消费到帧尾以完成该帧的校验，未用到的帧不打开；导入归档到快照库仍完整消费并验证所有差分帧。
-- **导入差分归档到快照库：**差分清单描述目标快照的全部 Region 和非region文件路径。基线中已有的 `contentHash` 直接复用；缺失的目标 Region 才通过基线 LRH 与 LRHD 合并并编码为 LRH，结果哈希必须与目标清单一致。非region文件按路径覆盖或删除，缺失的内容对象从差分归档导入。LRHD reader 仍完整消费并验证所有差分帧，之后才提交目标快照清单。
+- **带 LRHD 时：**每个 LRHD reader 按索引顺序消费单个连续 Zstd 帧，将当前 Region 的替换区块暂存到系统临时目录下的独立文件，再交给 Region worker 与基准 LRH 并行合并。reader 与 Region worker 共用有界在途窗口和磁盘 I/O 预算；暂存文件只保留待处理或正在处理的替换区块，不缓存完整 Region。替换区块在消费时逐块校验哈希，失败立即终止。回档为游戏存档只打开存在待写入区域的帧，帧一旦打开就消费到帧尾以完成该帧的校验，未用到的帧不打开；导入归档到快照库仍完整消费并验证所有差分帧。
+- **导入差分归档到快照库：**差分清单描述目标快照的全部 Region 和非region文件路径。基准中已有的 `contentHash` 直接复用；缺失的目标 Region 才通过基准 LRH 与 LRHD 合并并编码为 LRH，结果哈希必须与目标清单一致。非region文件按路径覆盖或删除，缺失的内容对象从差分归档导入。LRHD reader 仍完整消费并验证所有差分帧，之后才提交目标快照清单。
 
 ## 四、LRHD 差分归档生成
 
 ```text
 Region 比较与解码任务
 ├─ 一个目录对应一个比较与解码任务
-├─ 解码基线 LRH，仅保留区块哈希
+├─ 解码基准 LRH，仅保留区块哈希
 ├─ 逐区块解码目标 LRH 并计算哈希
 │  ├─ 相同: 释放
 │  ├─ 变化: 交给 Zstd 编码器
 │  └─ 删除: 仅记录索引
-└─ 完成基线与目标 LRH 校验
+└─ 完成基准与目标 LRH 校验
 
 Zstd 编码器
 ├─ 一个目录对应一个编码器实例
@@ -130,7 +130,7 @@ TAR 写入
 
 - 每个目标 LRH 只解码一次。
 - 由于目录任务大小无法准确估算，如果并行进行，资源分配可能不合理，所以目录任务按顺序处理。
-- 解码基线 LRH 在独立线程中运行，因此下一个 Region 的基线 LRH 由一个助手线程提前解码，使压缩任务不因等待而空转。
+- 解码基准 LRH 在独立线程中运行，因此下一个 Region 的基准 LRH 由一个助手线程提前解码，使压缩任务不因等待而空转。
 - 比较与解码任务同一时刻至多持有一个变化区块，写入编码器后所有权转移；反压由编码器内部队列提供
 - 每个目录的编码器按当前压缩预算申请尽可能多的 worker，帧内并行度再由 job 数决定。
 - lrhd 的写入按照编码布局进行。
@@ -149,13 +149,13 @@ regionQuota(count, budget, reserve, perWorker, cpus, requested)
 ```
 
 ```text
-站点输入
+调用点输入
 ├─ 完整归档 LRH 导出
 │  ├─ count = 去重后的 Region 对象数
 │  ├─ budget = 导出内存预算
 │  ├─ reserve = 块池容量
 │  │  └─ max(2 × 块, min(64 MiB, budget / 8))，块 = 64 KiB
-│  ├─ perWorker = 合并重压上下文（源帧级别读 blob 头，输出级别 = 导出压缩级别）
+│  ├─ perWorker = 合并重压缩上下文（源帧级别读 blob 头，输出级别 = 导出压缩级别）
 │  └─ requested = 命令行线程数
 ├─ Mod 在线备份
 │  ├─ count 不设上限
@@ -173,7 +173,7 @@ regionQuota(count, budget, reserve, perWorker, cpus, requested)
 │  └─ requested = 线程数 − reader 数
 ├─ 导入差分归档到快照库
 │  ├─ 合并分支: 与回档共用 reader 预留与 requested 扣减
-│  │  └─ perWorker = 合并重压上下文（源帧级别，输出级别 = 恢复级别）
+│  │  └─ perWorker = 合并重压缩上下文（源帧级别，输出级别 = 恢复级别）
 │  └─ 非合并分支
 │     ├─ reserve = 0
 │     └─ perWorker = 解码上下文（源帧级别）
@@ -190,9 +190,9 @@ regionQuota(count, budget, reserve, perWorker, cpus, requested)
 源帧级别的取法
 ├─ 一批一值：一次配额服务整批 worker，故取该批源帧级别的最大值
 ├─ 来源：LRH 头 offset 17 的 short；只读 19 字节前缀，不解码
-│  ├─ 归档路径：从计划内 Region 的基线 LRH 条目读（建计划时）
+│  ├─ 归档路径：从计划内 Region 的基准 LRH 条目读（建计划时）
 │  ├─ 导出快照到游戏存档：从 blob 文件读（算配额时）
-│  └─ 合成 Region（无基线帧，仅 LRHD 载荷）: 计 0，不占解码上下文
+│  └─ 合成 Region（无基准帧，仅 LRHD 载荷）: 计 0，不占解码上下文
 └─ 探测失败（如清单指向已删 blob）: 按 zstd 上界计，真实错误由随后的实际读取报告
 ```
 
@@ -204,7 +204,7 @@ regionQuota(count, budget, reserve, perWorker, cpus, requested)
 │  └─ 前提：单线程、流式、未显式设置压缩参数；ZSTDMT 不适用
 ├─ 解码上下文
 │  └─ 窗口 + 3 × min(128 KiB, 窗口)，窗口取源帧级别；无余量
-├─ 合并重压上下文
+├─ 合并重压缩上下文
 │  └─ 单线程压缩上下文（目标级别）+ 解码上下文（源帧级别）
 ├─ ZSTDMT 上下文
 │  └─ 级别档常数 + 一份帧窗口；官方估算 API 对多线程不可用，取值偏保守

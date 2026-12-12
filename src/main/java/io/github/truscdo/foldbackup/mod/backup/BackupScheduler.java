@@ -23,14 +23,14 @@ import java.util.function.IntSupplier;
 public class BackupScheduler {
 
     private static final LogUtil LOG = LogUtil.getLogger(BackupScheduler.class);
-    private static final long TICK_INTERVAL = 200; // 每 200 刻检查一次
-    private static final long TICK_INTERVAL_MS = 10_000; // 200 刻 × 50 毫秒
+    private static final long TICK_INTERVAL = 200; // 每 200 tick 检查一次
+    private static final long TICK_INTERVAL_MS = 10_000; // 200 tick × 50 毫秒
 
     private final IntSupplier intervalMinutes;
     private final IntSupplier minIntervalMinutes;
     private Path timerStatePath;
 
-    /** 上一次计时基准的墙钟毫秒；{@code 0} 表示还没有任何记录（全新安装或状态丢失）。 */
+    /** 上一次计时基准的系统时间毫秒；{@code 0} 表示还没有任何记录（全新安装或状态丢失）。 */
     private long lastBackupTime = 0;
     private long accumulatedOnlineMillis = 0;
     private long tickCounter = 0;
@@ -49,7 +49,7 @@ public class BackupScheduler {
     // --- 初始化 ---
 
     /**
-     * 设置备份根路径并恢复任何持久化的计时器状态。
+     * 设置快照仓库路径并恢复任何持久化的计时器状态。
      * 必须在后端初始化期间调用一次。
      */
     public void init(Path backupRoot) {
@@ -57,11 +57,11 @@ public class BackupScheduler {
         loadState();
     }
 
-    // --- 刻更新 ---
+    // --- tick 更新 ---
 
     /**
-     * 推进刻计数器并累积在线时间。
-     * 在每次服务器刻更新事件中调用此方法。
+     * 推进 tick 计数器并累积在线时间。
+     * 在每次服务器 tick 更新事件中调用此方法。
      *
      * @param hasPlayers 当至少有一名玩家在线时为 {@code true}
      * @return 当累积了足够的在线时间以触发备份时返回 {@code true}
@@ -79,7 +79,7 @@ public class BackupScheduler {
         return accumulatedOnlineMillis >= intervalMinutes.getAsInt() * 60000L;
     }
 
-    /** 是否已过最小墙钟间隔（{@code minIntervalMinutes}）。 */
+    /** 是否已过最小现实时间间隔（{@code minIntervalMinutes}）。 */
     public boolean isMinIntervalElapsed(long nowMillis) {
         return nowMillis - lastBackupTime >= minIntervalMinutes.getAsInt() * 60000L;
     }
@@ -93,7 +93,7 @@ public class BackupScheduler {
     }
 
     /**
-     * 消费一次“因最小间隔尚未到达而推迟”的边沿通知标志。
+     * 读取并重置“因最小间隔尚未到达而推迟”的单次通知标志。
      * <p>
      * 在一轮等待期内仅第一次返回 {@code true}，直到备份完成或中止重置计时器为止。
      */
@@ -102,7 +102,7 @@ public class BackupScheduler {
     }
 
     /**
-     * 在成功备份后重置计时器并持久化干净状态。
+     * 在成功备份后重置计时器并持久化重置后的状态。
      */
     public void markBackupComplete() {
         lastBackupTime = System.currentTimeMillis();
@@ -127,7 +127,7 @@ public class BackupScheduler {
 
     // --- 查询 ---
 
-    /** 上次成功备份的墙钟时间戳（毫秒）；{@code 0} 表示没有任何记录。 */
+    /** 上次成功备份的系统时间戳（毫秒）；{@code 0} 表示没有任何记录。 */
     public long getLastBackupTime() {
         return lastBackupTime;
     }

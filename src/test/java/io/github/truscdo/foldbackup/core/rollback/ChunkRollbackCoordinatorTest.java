@@ -150,7 +150,7 @@ class ChunkRollbackCoordinatorTest {
 
     // ── 辅助方法 ──
 
-    /** 创建没有 index.db 的最小备份根目录（空状态）。 */
+    /** 创建没有 index.db 的最小快照仓库目录（空状态）。 */
     private Path createTempBackupRoot() throws IOException {
         return Files.createTempDirectory(tempRoot, "backup-");
     }

@@ -117,7 +117,7 @@ final class ArchiveTasks {
      * 计划驱动的路径先构造不带源级别的实例，再由 {@link #withSourceFrameLevel} 填入批次上界。
      *
      * @param kind             任务对解码后的字节做什么
-     * @param outputLevel      重压输出的 zstd 级别；仅 {@link Kind#COMPRESS} 使用
+     * @param outputLevel      重压缩输出的 zstd 级别；仅 {@link Kind#COMPRESS} 使用
      * @param sourceFrameLevel 被解码的源帧写入级别（决定解码窗口）
      */
     record TaskWork(Kind kind, int outputLevel, int sourceFrameLevel) {
@@ -138,7 +138,7 @@ final class ArchiveTasks {
             return decompress(0);
         }
 
-        /** 读取 LRH 帧并以 {@code outputLevel} 重压。 */
+        /** 读取 LRH 帧并以 {@code outputLevel} 重压缩。 */
         static TaskWork recompress(int outputLevel) {
             return new TaskWork(Kind.COMPRESS, outputLevel, 0);
         }
@@ -186,7 +186,7 @@ final class ArchiveTasks {
     static BackupResourceBudget.RegionQuota regionQuota(int count, TaskWork taskWork,
             int requested, long reservedMemoryBytes, long budgetBytes, int availableProcessors) {
         long perWorkerBytes = switch (taskWork.kind()) {
-            // 合并导入与归档重压：worker 一边解码源 LRH 帧、一边以 outputLevel 重压，两份上下文同时在飞。
+            // 合并导入与归档重压缩：worker 一边解码源 LRH 帧、一边以 outputLevel 重压缩，两份上下文同时并存。
             case COMPRESS -> BackupResourceBudget.compressAndDecodeTaskBytes(
                     taskWork.outputLevel(), taskWork.sourceFrameLevel());
             // 世界恢复与校验：只有解码上下文；输出侧 zlib 相对解码窗口可忽略。

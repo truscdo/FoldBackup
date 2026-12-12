@@ -177,7 +177,7 @@ public class ArchiveImporter {
         });
     }
 
-    /** 共用导入守卫与恢复执行骨架：惰性构建基线以避免已跳过归档的额外 I/O。 */
+    /** 共用导入守卫与恢复执行骨架：惰性构建基准以避免已跳过归档的额外 I/O。 */
     private String importOne(ArchiveLibrary.Entry entry, SnapshotStore snapshots, BlobStore blobs,
             ProgressListener listener, boolean merged, PlanInputsOpener opener) throws IOException {
         ArchiveSnapshot meta = entry.meta();

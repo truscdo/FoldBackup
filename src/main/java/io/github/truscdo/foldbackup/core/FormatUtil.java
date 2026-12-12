@@ -26,7 +26,7 @@ public final class FormatUtil {
     }
 
     /**
-     * 将字节计数格式化为人类可读的 B/K/M/G 字符串（无空格）。
+     * 将字节计数格式化为易读的 B/K/M/G 字符串（无空格）。
      *
      * <pre>
      *   formatSize(0)          → "0B"

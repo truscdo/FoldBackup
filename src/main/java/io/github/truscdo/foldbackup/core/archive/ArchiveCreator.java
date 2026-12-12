@@ -355,7 +355,7 @@ public class ArchiveCreator {
     /**
      * 全量归档唯一的一处配额来源：算出配额与块池容量，之后不再有任何收窄。
      * <p>
-     * 每个 worker 同时在飞两份上下文——解码源 blob 的 LRH 帧、以及以 {@code level} 重压——故每
+     * 每个 worker 同时持有两份上下文——解码源 blob 的 LRH 帧、以及以 {@code level} 重压缩——故每
      * worker 内存取两者之和。源帧级别按本批取上界，只读每份 blob 的头前缀。
      */
     RegionPlan planRegions(List<RegionEntry> regions, long budgetBytes, int level, int threads) {

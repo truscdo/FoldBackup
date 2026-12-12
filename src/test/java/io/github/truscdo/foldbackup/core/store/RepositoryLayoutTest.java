@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class RepositoryLayoutTest {
 
     private static final Path BASE = Path.of("C:/game/foldbackups");
-    /** 与 {@code server.getWorldPath(LevelResource.ROOT)} 同形：存档目录下的 {@code .}。 */
+    /** 与 {@code server.getWorldPath(LevelResource.ROOT)} 结构一致：游戏存档目录下的 {@code .}。 */
     private static final Path WORLD_ROOT = Path.of("C:/game/saves/My World/.");
 
     @Test

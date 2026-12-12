@@ -33,11 +33,11 @@ import java.util.concurrent.CompletableFuture;
  * FoldBackup 模组的主入口点——将后端、调度器和执行器连接在一起，
  * 并将 Minecraft 事件路由到专用处理类。
  * <p>
- * 路径解析分两段：备份根由配置幂等解析（{@link #bootstrapStorage()}），
- * 世界仓库根在每次服务器启动时按当前存档现算，并封装在 {@link WorldRuntime} 中。
+ * 路径解析分两段：全局备份目录由配置幂等解析（{@link #bootstrapStorage()}），
+ * 游戏存档的快照仓库目录在每次服务器启动时按当前游戏存档现算，并封装在 {@link WorldRuntime} 中。
  * <p>
  * 仓库初始化失败不会阻止服务器启动：{@link #getBackendErrorKey()} 非 {@code null} 时
- * 表示该世界的备份不可用，命令返回后端未就绪提示。
+ * 表示该游戏存档的备份不可用，命令返回后端未就绪提示。
  */
 @Mod(FoldBackupMod.MOD_ID)
 public class FoldBackupMod {
@@ -45,7 +45,7 @@ public class FoldBackupMod {
     public static final String MOD_ID = "foldbackup";
     public static final LogUtil LOG = LogUtil.getLogger(MOD_ID);
 
-    /** 备份根（所有世界的备份根），由配置派生。 */
+    /** 全局备份目录（所有游戏存档的备份上级目录），由配置派生。 */
     private volatile Path baseRoot;
     /** 当前世界的运行时；未启动或已停止时为 {@code null}。 */
     private volatile WorldRuntime runtime;
@@ -77,7 +77,7 @@ public class FoldBackupMod {
     // --- 基路径 ---
 
     /**
-     * 幂等解析备份根。配置重载时仍是空操作：基路径只在首次解析，
+     * 幂等解析全局备份目录。配置重载时仍是空操作：基路径只在首次解析，
      * 与"本次不做配置热重载"保持一致。
      */
     void bootstrapStorage() {
@@ -146,7 +146,7 @@ public class FoldBackupMod {
     }
 
     /**
-     * 服务器线程每刻调用：仓库因被占用而没打开时在后台重试。
+     * 服务器线程每个 tick 调用：仓库因被占用而没打开时在后台重试。
      * 后端正常时只是一次 volatile 读。
      */
     public void tickBackendInit() {
@@ -185,7 +185,7 @@ public class FoldBackupMod {
         return current == null ? null : current.initErrorKey();
     }
 
-    /** 当前世界的仓库根；尚未启动时为 {@code null}。 */
+    /** 当前游戏存档的快照仓库目录；尚未启动时为 {@code null}。 */
     public Path getRepoRoot() {
         WorldRuntime current = runtime;
         return current == null ? null : current.repoRoot();
@@ -214,7 +214,7 @@ public class FoldBackupMod {
     }
 
     /**
-     * 在备份执行器线程上异步更新快照保留状态（pin / unpin）。
+     * 在备份执行器线程上异步更新快照保护状态（pin / unpin）。
      */
     public CompletableFuture<Boolean> setPinnedAsync(long epochSeconds, boolean pinned) {
         WorldRuntime current = runtime;

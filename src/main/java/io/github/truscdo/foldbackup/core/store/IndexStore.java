@@ -276,7 +276,7 @@ public class IndexStore implements AutoCloseable {
         return commitV2(newHot, hotFrame, new ColdSource.Encoded(coldFrame), prevGeneration, upgradingFromV1);
     }
 
-    /** 轻量提交仅变更快照置顶状态等热元数据：重编热帧，原样流式直拷旧冷帧切片。 */
+    /** 轻量提交仅变更快照保护状态等热元数据：重编热帧，原样流式直拷旧冷帧切片。 */
     MetadataIndex saveLightweight(MetadataIndex updatedHot, IndexV2Format.HeaderInfo prevHeader) throws IOException {
         IndexV2Format.EncodedFrame hotFrame = IndexV2HotCodec.encode(updatedHot);
         return commitV2(updatedHot, hotFrame, new ColdSource.RawSlice(path, prevHeader),

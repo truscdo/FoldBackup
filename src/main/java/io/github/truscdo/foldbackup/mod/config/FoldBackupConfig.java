@@ -174,7 +174,7 @@ public class FoldBackupConfig {
                 return enabled.get();
         }
 
-        /** 备份根：所有世界的备份根目录。 */
+        /** 全局备份目录：所有游戏存档的备份上级目录。 */
         public Path getBackupRoot() {
                 return Path.of(backupPath.get());
         }

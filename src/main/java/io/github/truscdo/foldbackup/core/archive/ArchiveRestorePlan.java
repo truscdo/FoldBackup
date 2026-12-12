@@ -25,7 +25,7 @@ final class ArchiveRestorePlan implements AutoCloseable {
         T run(int index, RegionStream.Source source) throws IOException;
     }
 
-    /** 基线中不存在的 Region（新增）合成空内容：1024 个空区块、时间戳 0。 */
+    /** 基准中不存在的 Region（新增）合成空内容：1024 个空区块、时间戳 0。 */
     private static final RegionStream.Source EMPTY_REGION = consumer -> {
         for (int i = 0; i < 1024; i++) {
             consumer.begin(i, 0);

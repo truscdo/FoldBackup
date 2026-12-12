@@ -320,7 +320,7 @@ public class MetadataIndex {
     }
 
     /**
-     * 轻量更新单个快照的置顶状态：复用三张不可变池数组引用，仅替换目标快照头。
+     * 轻量更新单个快照的保护状态：复用三张不可变池数组引用，仅替换目标快照头。
      * 状态未变更时返回 {@code null}。
      */
     MetadataIndex withSnapshotPinned(long epochSeconds, boolean pinned) {

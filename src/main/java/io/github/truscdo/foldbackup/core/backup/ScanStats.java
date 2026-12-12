@@ -19,7 +19,7 @@ public record ScanStats(int regionCount, int changedRegions,
         return changedRegions + changedFiles;
     }
 
-    /** 人类友好的摘要行。 */
+    /** 便于阅读的摘要行。 */
     public String format() {
         return String.format("%d regions (%d changed), %d files (%d changed)",
                 regionCount, changedRegions, fileCount, changedFiles);

@@ -12,10 +12,10 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 以 full 归档为基线：{@link TarIndex} 提供对象条目，{@code snapshot.bin} 提供清单。
+ * 以 full 归档为基准：{@link TarIndex} 提供对象条目，{@code snapshot.bin} 提供清单。
  * <p>
- * 构造即校验归档形状：只允许 {@code snapshot.bin} 与两类内容对象，且对象集合与清单
- * 的内容身份集合完全一致。这样“基线是否自洽”只有一处判断，恢复、校验与导入不再各写一遍。
+ * 构造即校验归档结构：只允许 {@code snapshot.bin} 与两类内容对象，且对象集合与清单
+ * 的内容哈希集合完全一致。这样“基准是否自洽”只有一处判断，恢复、校验与导入不再各写一遍。
  * <p>
  * 不持有打开的文件：每个对象按读取时的偏移独立打开，因此实例可跨线程共享。
  */
@@ -67,7 +67,7 @@ final class ArchiveBaseline implements Baseline {
             throw new IOException("Full archive file objects do not match snapshot manifest");
     }
 
-    /** 该归档的清单；仅归档基线具备。 */
+    /** 该归档的清单；仅归档基准具备。 */
     ArchiveSnapshot meta() {
         return meta;
     }

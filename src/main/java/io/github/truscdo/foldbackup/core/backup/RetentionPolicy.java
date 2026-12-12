@@ -7,7 +7,7 @@ import java.util.List;
 
 /**
  * 容量优先的自动清理配置；天数不是最低保留承诺。
- * 带有 {@link SnapshotManifest#PINNED_TAG} 的保留快照豁免自动清理；
+ * 带有 {@link SnapshotManifest#PINNED_TAG} 标记的受保护快照豁免自动清理；
  * 普通标签不提供豁免。
  */
 public final class RetentionPolicy {

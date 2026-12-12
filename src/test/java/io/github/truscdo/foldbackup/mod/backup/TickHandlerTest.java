@@ -145,12 +145,12 @@ class TickHandlerTest {
                 }
             };
 
-            // 6 × 200 tick = 60_000 ms (1 分钟在线时间)，此时仅过了 1 分钟墙钟时间 (< 10 分钟)
+            // 6 × 200 tick = 60_000 ms (1 分钟在线时间)，此时仅过了 1 分钟现实时间 (< 10 分钟)
             now.set(base + 60_000L);
             advanceTicks(scheduler, executor, true, 1200, now.get());
             assertEquals(0, runs.get(), "冷却期内不得启动备份");
             assertFalse(scheduler.consumeMinIntervalDeferralNotice(),
-                    "首次进入冷却延后状态时应已消费边沿通知");
+                    "首次进入冷却延后状态时应已标记单次通知");
 
             // 后续即使玩家下线，每 200 tick 仍继续跳过且不恢复通知标志
             now.set(base + 5 * 60_000L);
@@ -158,7 +158,7 @@ class TickHandlerTest {
             assertEquals(0, runs.get());
             assertFalse(scheduler.consumeMinIntervalDeferralNotice());
 
-            // 墙钟到达 minIntervalMinutes 后，下一个 200 tick 检查点立刻补做备份
+            // 现实时间到达 minIntervalMinutes 后，下一个 200 tick 检查点立刻补做备份
             now.set(base + 10 * 60_000L);
             advanceTicks(scheduler, executor, false, 200, now.get());
             assertTrue(done.await(5, TimeUnit.SECONDS));

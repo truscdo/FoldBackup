@@ -305,7 +305,7 @@ class IndexV2StoreTest {
         assertEquals(2, Files.readAllBytes(root.resolve("index.db"))[4] & 0xff);
         assertDoesNotThrow(emptyStore::verifyIndex);
 
-        // 2. 含历史与置顶标签、多 .mcc、异大小 region 的 v1 索引只读兼容与原地升级
+        // 2. 含历史与快照保护标签、多 .mcc、异大小 region 的 v1 索引只读兼容与原地升级
         String rHash = hexFor("v1-region");
         String rPath = regionBlobPath(rHash);
         SnapshotManifest sOld = new SnapshotManifest("S-20260910_100000", 1000L, "world");

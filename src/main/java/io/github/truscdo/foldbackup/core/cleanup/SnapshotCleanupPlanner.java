@@ -35,7 +35,7 @@ public final class SnapshotCleanupPlanner {
 
     /**
      * @param snapshots 全部存活快照；输入顺序不限，按 Epoch 秒排序
-     * @param currentBytes 仓库当前总字节数，包括索引、孤儿等不可由本计划直接回收的占用
+     * @param currentBytes 仓库当前总字节数，包括索引、无引用数据等不可由本计划直接回收的占用
      * @param requiredReclaimedBytes 本次需要释放的字节数；0 不删除，目标不可达时可选中全部快照
      * @return 预计收益；文件删除失败、索引大小变化等须在 GC 后另行核实
      */

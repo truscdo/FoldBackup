@@ -417,9 +417,9 @@ public class InMemoryChunkRollbackHandler {
             be.setLevel(level);
             // 标记为未移除（新加载状态）
             be.clearRemoved();
-            // 调用 onLoad() 让 BE 初始化（例如开始刻更新）
+            // 调用 onLoad() 让 BE 初始化（例如开始 tick 更新）
             be.onLoad();
-            // 注册到区块——这也处理刻更新器的注册
+            // 注册到区块——这也处理 tick 更新器的注册
             liveChunk.setBlockEntity(be);
         }
 

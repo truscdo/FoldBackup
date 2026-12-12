@@ -13,7 +13,7 @@ public enum BackupResult {
     /** 备份成功完成。 */
     SUCCESS,
 
-    /** 最小墙钟间隔尚未过去；使用 --force 强制跳过。 */
+    /** 最小现实时间间隔尚未过去；使用 --force 强制跳过。 */
     TOO_SOON,
 
     /** 另一个备份已在进行中。 */

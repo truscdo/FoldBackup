@@ -8,7 +8,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.storage.ChunkSerializer;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 
-/** 跨 MC 版本的区块反序列化适配器（1.21.1 基线实现）。 */
+/** 跨 MC 版本的区块反序列化适配器（1.21.1 默认实现）。 */
 public final class ChunkCompat {
     private ChunkCompat() {}
 

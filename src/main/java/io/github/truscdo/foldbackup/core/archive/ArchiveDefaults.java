@@ -19,7 +19,7 @@ public final class ArchiveDefaults {
     /** 恢复压缩级别（CLI archive export 与 TUI 恢复一致）。 */
     public static final int RESTORE_LEVEL = 6;
 
-    /** 快照导出（在线快照 → 区域文件）压缩级别。 */
+    /** 快照导出（快照 → 区域文件）压缩级别。 */
     public static final int EXPORT_LEVEL = 6;
 
     /** 内存预算中留给堆内其他用途的保留量（512 MB）。 */
@@ -38,7 +38,7 @@ public final class ArchiveDefaults {
         return Math.max(1, maxMemory - reserve);
     }
 
-    /** 快照导出与归档恢复共用的默认世界存档目录。 */
+    /** 快照导出与归档恢复共用的默认游戏存档目录。 */
     public static Path worldExport(String snapshotId) {
         return Path.of("world-export").resolve(snapshotId);
     }

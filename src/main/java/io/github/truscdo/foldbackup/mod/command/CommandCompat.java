@@ -7,7 +7,7 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
-/** 跨 MC 版本的命令权限、单机主机判定与聊天事件适配器（1.21.1 基线实现）。 */
+/** 跨 MC 版本的命令权限、单机主机判定与聊天事件适配器（1.21.1 默认实现）。 */
 final class CommandCompat {
     private CommandCompat() {}
 

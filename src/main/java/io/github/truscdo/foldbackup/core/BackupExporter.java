@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
-/** 在线快照的列表与空间摘要视图。 */
+/** 快照的列表与空间摘要视图。 */
 public class BackupExporter {
 
     private final SnapshotStore snapshotManager;

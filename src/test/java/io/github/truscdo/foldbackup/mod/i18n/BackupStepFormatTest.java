@@ -39,7 +39,7 @@ class BackupStepFormatTest {
             }
         }
         var scan = new BackupStep.ScanningWorld(0, 0, "region/r.0.0.mca", "level.dat", false, 1, 1, 0);
-        assertTrue(BackupStepFormat.formatLocalized(scan, "zh_cn").contains("最近发现"));
+        assertTrue(BackupStepFormat.formatLocalized(scan, "zh_cn").contains("当前扫描到"));
         assertTrue(BackupStepFormat.formatLocalized(new BackupStep.CleanupFailed(1, "sample", "disk error"), "zh_cn")
                 .contains("已提交，但清理失败"));
     }

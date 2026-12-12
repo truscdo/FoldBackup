@@ -34,8 +34,8 @@ final class DiffResourceBudget {
      * 24 核大样本 11.04→18.98），而增加比较 worker 从未有收益（4 核持平、24 核 +0.8%）。
      * 因此把整份预算交给 Zstd。
      * <p>
-     * MT 无官方内存公式（官方估算 API 在 {@code nbWorkers >= 1} 时不可用），故每 worker 现金
-     * 用 {@link #mtTaskBytes(int)}；配额算式本身不在本类，而在
+     * MT 无官方内存公式（官方估算 API 在 {@code nbWorkers >= 1} 时不可用），故每 worker 开销采用
+     * {@link #mtTaskBytes(int)}；配额算式本身不在本类，而在
      * {@link BackupResourceBudget#regionQuota}。
      *
      * @param requested 期望线程数；{@code <= 0} 表示自动（按可用处理器数）

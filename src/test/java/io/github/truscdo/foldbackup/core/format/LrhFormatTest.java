@@ -65,7 +65,7 @@ class LrhFormatTest {
         return file;
     }
 
-    /** 解压 payload → 修改 → 重压 → 重组（保留原 preheader 的 content_hash）。 */
+    /** 解压 payload → 修改 → 重压缩 → 重组（保留原 preheader 的 content_hash）。 */
     private byte[] tamperPayload(byte[] lrhData,
             java.util.function.BiConsumer<byte[], Integer> chunkMutator) throws IOException {
         byte[] payload = decompressPayload(lrhData);
