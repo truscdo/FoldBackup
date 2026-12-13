@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -36,16 +37,33 @@ public class BackupCoordinator {
     private final BackupContext context;
     private final SnapshotStore snapshotManager;
     private final RegionProcessor regionProcessor;
-    private final RetentionPolicy retentionPolicy;
+    private final Supplier<RetentionPolicy> retentionPolicySupplier;
 
     public BackupCoordinator(BackupContext context,
             SnapshotStore snapshotManager,
             RegionProcessor regionProcessor,
             RetentionPolicy retentionPolicy) {
+        this(context, snapshotManager, regionProcessor, () -> retentionPolicy);
+    }
+
+    private BackupCoordinator(BackupContext context,
+            SnapshotStore snapshotManager,
+            RegionProcessor regionProcessor,
+            Supplier<RetentionPolicy> retentionPolicySupplier) {
         this.context = context;
         this.snapshotManager = snapshotManager;
         this.regionProcessor = regionProcessor;
-        this.retentionPolicy = retentionPolicy;
+        this.retentionPolicySupplier = retentionPolicySupplier;
+    }
+
+    /**
+     * 构造每次执行备份时动态读取最新保留策略的协调器（支持运行期配置热重载）。
+     */
+    public static BackupCoordinator withDynamicRetention(BackupContext context,
+            SnapshotStore snapshotManager,
+            RegionProcessor regionProcessor,
+            Supplier<RetentionPolicy> retentionPolicySupplier) {
+        return new BackupCoordinator(context, snapshotManager, regionProcessor, retentionPolicySupplier);
     }
 
     /**
@@ -81,10 +99,11 @@ public class BackupCoordinator {
             SnapshotManifest latestSnapshot = snapshotManager.loadLatestSnapshot();
 
             // Scan world with per-file progress tracking
+            RetentionPolicy effectiveRetention = retentionPolicySupplier != null ? retentionPolicySupplier.get() : null;
             ScanProgressTracker scanTracker = new ScanProgressTracker(progress);
             ScanResult scan;
-            long maxBlobBytes = retentionPolicy != null && retentionPolicy.isEnabled()
-                    ? retentionPolicy.getMaxSizeBytes()
+            long maxBlobBytes = effectiveRetention != null && effectiveRetention.isEnabled()
+                    ? effectiveRetention.getMaxSizeBytes()
                     : 0;
             try (var writes = regionProcessor.beginBackupWrites(indexBytes, maxBlobBytes)) {
                 writes.check();
@@ -132,7 +151,7 @@ public class BackupCoordinator {
 
             // Commit the new snapshot and retention changes together, then GC.
             progress.accept(new BackupStep.CommittingSnapshot(snapshotId));
-            SnapshotStore.SaveResult saveResult = snapshotManager.saveSnapshotWithResult(manifest, retentionPolicy);
+            SnapshotStore.SaveResult saveResult = snapshotManager.saveSnapshotWithResult(manifest, effectiveRetention);
 
             // Final summary
             progress.accept(new BackupStep.Completed(

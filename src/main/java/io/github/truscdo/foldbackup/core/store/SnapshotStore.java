@@ -298,7 +298,7 @@ public class SnapshotStore {
 
         long newEntryCount = (manifest.getRegions() != null ? manifest.getRegions().size() : 0L)
                 + (manifest.getExtraFiles() != null ? manifest.getExtraFiles().size() : 0L);
-        CleanupAssessment cleanup = planCleanup(stage, retentionPolicy, newEntryCount);
+        CleanupAssessment cleanup = planCleanup(stage, retentionPolicy, newEntryCount, manifest.getEpochSeconds());
         SnapshotCleanupPlanner.Plan plan = cleanup != null ? cleanup.plan() : null;
         int pinnedCount = countPinnedSnapshots(stage.headers());
         List<Long> expiredEpochs = List.of();
@@ -310,16 +310,21 @@ public class SnapshotStore {
                     throw new IOException("Backup not committed: new snapshot cannot fit retention limits: "
                             + manifest.getSnapshotId());
                 }
-                long reclaimedWithoutNew = reclaimedBytesExcluding(plan, manifest.getEpochSeconds());
+                List<Long> epochsWithoutNew = plan.snapshotEpochs().stream()
+                        .filter(epoch -> epoch != manifest.getEpochSeconds())
+                        .toList();
+                long reclaimedWithoutNew = epochsWithoutNew.isEmpty()
+                        ? 0L
+                        : SnapshotReclamationEstimator
+                                .estimateSubsetDeletion(cleanup.planningView(), epochsWithoutNew, 0L)
+                                .totalReclaimBytes();
                 long estimatedFreeAfterOldDeletions = Math.addExact(cleanup.freeAfterCommit(), reclaimedWithoutNew);
                 if (retentionPolicy.freeSpaceDeficit(estimatedFreeAfterOldDeletions) > 0) {
                     throw new IOException("Backup not committed: insufficient free space even after deleting all "
                             + "unpinned snapshots (" + pinnedCount + " pinned snapshot(s) protected): "
                             + manifest.getSnapshotId());
                 }
-                expiredEpochs = plan.snapshotEpochs().stream()
-                        .filter(epoch -> epoch != manifest.getEpochSeconds())
-                        .toList();
+                expiredEpochs = epochsWithoutNew;
                 allowCapacityOverLimit = true;
             } else {
                 expiredEpochs = plan.snapshotEpochs();
@@ -360,16 +365,6 @@ public class SnapshotStore {
         return null;
     }
 
-    private static long reclaimedBytesExcluding(SnapshotCleanupPlanner.Plan plan, long excludedEpoch) {
-        long reclaimed = 0L;
-        for (SnapshotCleanupPlanner.Deletion deletion : plan.deletions()) {
-            if (deletion.epochSeconds() != excludedEpoch) {
-                reclaimed = deletion.cumulativeReclaimedBytes();
-            }
-        }
-        return reclaimed;
-    }
-
     /** 明确区分快照已提交但回收未完成，调用者不可将其视为未生成备份立即重试。 */
     public static final class CommittedCleanupException extends IOException {
         private final long epochSeconds;
@@ -393,11 +388,13 @@ public class SnapshotStore {
         }
     }
 
-    private record CleanupAssessment(SnapshotCleanupPlanner.Plan plan, long freeAfterCommit) {}
+    private record CleanupAssessment(
+            SnapshotCleanupPlanner.Plan plan, long freeAfterCommit, MetadataIndex planningView) {}
 
     private CleanupAssessment planCleanup(
-            IndexV2Compactor.WriteStage stage, RetentionPolicy policy, long newEntryCount) throws IOException {
-        if (policy == null || !policy.isEnabled() || !policy.hasLimits()) return null;
+            IndexV2Compactor.WriteStage stage, RetentionPolicy policy,
+            long newEntryCount, long newSnapshotEpoch) throws IOException {
+        if (policy == null || !policy.hasActiveRules()) return null;
         MetadataIndex planningView = stage.buildPlanningView();
         RepositoryUsage usage = RepositoryUsage.read(backupRoot, planningView);
         long conservativeDelta = Math.max(256L, Math.multiplyExact(newEntryCount, 64L));
@@ -405,8 +402,10 @@ public class SnapshotStore {
         long plannedBytes = Math.addExact(usage.totalBytes() - usage.indexBytes(), estNextIndexBytes);
         long freeAfterCommit = Math.max(0L, usage.usableBytes() - conservativeDelta);
         return new CleanupAssessment(
-                policy.plan(planningView, plannedBytes, freeAfterCommit, System.currentTimeMillis() / 1000L),
-                freeAfterCommit);
+                policy.plan(planningView, plannedBytes, freeAfterCommit,
+                        System.currentTimeMillis() / 1000L, newSnapshotEpoch, ZoneId.systemDefault()),
+                freeAfterCommit,
+                planningView);
     }
 
     private SaveResult verifyCleanup(RetentionPolicy policy, SnapshotCleanupPlanner.Plan plan,

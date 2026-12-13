@@ -26,7 +26,8 @@ O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferram
 - **Backups online**: Agende backups com base no tempo online dos jogadores, acione-os manualmente ou faça backup do mundo opcionalmente quando o servidor iniciar ou parar.
 - **Backups offline**: Faça backup de mundos usando a TUI ou a CLI sem iniciar o jogo.
 - **Deduplicação de conteúdo**: Conteúdos inalterados não ocupam espaço adicional em um novo snapshot, tratando falhas de correspondência causadas por reordenação de setores de chunks do Minecraft, migração de chunks entre `.mca` e `.mcc`, alterações nos timestamps do cabeçalho de chunks em `.mca` e casos semelhantes.
-- **Gerenciamento de snapshots**: Consulte o resumo de espaço do repositório e o espaço único, compartilhado e recuperável acumulado de cada snapshot, fixe snapshots importantes (`pin`) para protegê-los da limpeza automática, estime o espaço a liberar antes da exclusão em lote e configure a limpeza automática.
+- **Gerenciamento de snapshots**: Consulte o resumo de espaço do repositório e o espaço único, compartilhado e recuperável acumulado de cada snapshot, e estime o espaço liberado antes de excluir snapshots.
+- **Limpeza automática**: Oferece suporte à limpeza automática configurável (redução ativa `POWER` / `GFS` e limites de idade, tamanho do repositório e espaço livre), permitindo ativar a proteção de snapshot (`PIN`) em snapshots importantes para isentá-los da limpeza.
 - **Prévias e restauração de chunks**: Visualize como um chunk era em um snapshot anterior e restaure um único chunk de um snapshot selecionado para o mundo; também é possível restaurar chunks diretamente no salvamento usando a CLI sem iniciar o jogo, ajudando a resolver chunks problemáticos ou travamentos causados por entidades demais.
 - **Restauração completa rápida**: Ao exportar um snapshot como um mundo de Minecraft, se já existir um salvamento na localização de destino, as partes inalteradas são ignoradas para acelerar o processo de restauração.
 - **Compactação em arquivos (Archives)**: Crie arquivos completos ou arquivos diferenciais em nível de chunk de alta compactação para distribuição ou armazenamento, que podem ser restaurados como um mundo de Minecraft ou importados para um repositório de snapshots; em servidores, os arquivos diferenciais permitem transferir apenas as partes alteradas do mundo para editar o mapa localmente.
@@ -274,6 +275,81 @@ Um arquivo pode ser restaurado como um mundo de Minecraft ("7. Restore as world 
 
 O formato de arquivo é independente da versão do Minecraft. Você pode usar a CLI ou a TUI para compactar mundos de versões às quais o mod não oferece suporte.
 
+### Limpeza Automática de Snapshots
+
+A limpeza automática suporta expiração simples por tempo e limites de espaço, além de redução ativa para manter os snapshots densos no curto prazo e espaçados no longo prazo.
+
+Sempre que um novo snapshot é salvo, a limpeza automática é executada em duas fases: primeiro a **redução ativa** e, nos snapshots restantes, os **limites de idade, capacidade e espaço livre** (removendo os mais antigos primeiro).
+
+Por padrão, `retention.thinning.mode = "OFF"`, desativando a redução ativa. Se quiser reduzir a densidade dos snapshots mais antigos e reservar espaço para os recentes, defina o modo como `POWER` ou `GFS`:
+
+- **`POWER` (Platô suave + redução por intervalo mínimo em lei de potência)**: Mantém os snapshots quase intactos na janela inicial do platô (padrão `d0 = 2.0` dias) e depois remove suavemente os snapshots intermediários mais aglomerados conforme uma lei de potência à medida que envelhecem; além dos `keepRecentSnapshots` snapshots mais recentes e dos snapshots com `PIN`, também preserva o snapshot histórico mais antigo como âncora.
+- **`GFS` (Retenção multinível por hora / dia / semana / mês, estratégia avô-pai-filho)**: Divide o tempo em horas naturais, dias naturais, semanas naturais (com início na segunda-feira) e meses naturais no fuso horário local do servidor, mantendo as N **horas, dias, semanas ou meses mais recentes que realmente tenham snapshots** (**apenas 1 snapshot mais recente por período**). Períodos ociosos sem snapshots são ignorados automaticamente sem gastar cota; qualquer snapshot não selecionado por nenhum nível e sem proteção é limpo.
+
+Ambos os modos compartilham `keepRecentSnapshots` para proteger snapshots recentes por quantidade (padrão `64`, equivalente a cerca de 32 horas de jogo no intervalo online padrão de 30 minutos); assim, mesmo que ninguém entre por vários dias, o primeiro backup no retorno não reduzirá imediatamente os snapshots detalhados da sessão anterior. O snapshot recém-criado e todos os snapshots com proteção (`PIN`) ativada ficam sempre isentos da redução ativa.
+
+<details>
+<summary>Clique para expandir o exemplo de configuração da redução ativa e as faixas recomendadas</summary>
+
+Ajuste a seção `[retention.thinning]` em `config/foldbackup-server.toml` conforme necessário:
+
+```toml
+[retention.thinning]
+# OFF (desativado, apenas limites rígidos) | POWER (platô suave + lei de potência) | GFS (retenção por hora/dia/semana/mês)
+mode = "POWER"
+# Compartilhado por POWER e GFS: protege os N snapshots mais recentes da redução ativa (0 = isenta apenas o mais recente recém-criado)
+keepRecentSnapshots = 64
+
+[retention.thinning.power]
+# Densidade alvo no platô próximo (snapshots/dia); 0.0 = calculado automaticamente como 1440 / scheduling.intervalMinutes
+r0 = 0.0
+# Dias de transição do platô (0.01–365.0); padrão 2.0 dias, mantido quase completo nesta janela antes do decaimento suave
+d0 = 2.0
+# Expoente de decaimento em lei de potência no longo prazo (1.05–3.00; recomendado 1.5)
+p = 1.5
+# Nitidez da transição no ponto de inflexão (1.0–12.0; recomendado 4.0)
+q = 4.0
+# Intervalo máximo permitido para snapshots antigos em dias (padrão 30, garantindo ao menos 1 por mês; 0 = sem limite)
+maxGapDays = 30
+
+[retention.thinning.gfs]
+# Quantidade de snapshots a manter por nível de período (apenas o 1 mais recente por período; 0 = desativa o nível, não ilimitado)
+hourly = 72
+daily = 14
+weekly = 8
+monthly = 12
+```
+
+- **Notas dos parâmetros `POWER`**: A curva de densidade ideal é $\rho(d) = r_0 / (1 + (d / d_0)^q)^{p / q}$. Com `r0 = 0.0`, ela acompanha automaticamente `scheduling.intervalMinutes` (por exemplo, `48/dia` para 30 minutos e `72/dia` para 20 minutos); `d0` controla diretamente os dias de retenção completa inicial (padrão `2.0` dias); valores maiores de `p` tornam os snapshots antigos mais esparsos rapidamente.
+- **Notas dos parâmetros `GFS`**: `hourly` / `daily` / `weekly` / `monthly` contam apenas **períodos em que houve snapshots**, portanto períodos ociosos sem backups são ignorados sem consumir cota; se um período já contiver um snapshot protegido por `keepRecentSnapshots` ou `PIN`, ele entra na cota sem reter outro snapshot duplicado nesse período; definir qualquer item como `0` desativa esse nível em vez de torná-lo ilimitado.
+
+**Faixas recomendadas e limites máximos de snapshots (medidos com `scheduling.intervalMinutes = 30` padrão):**
+
+> Os limites abaixo consideram **atividade contínua 24/7** (48 backups por dia) e excluem snapshots `PIN`. Como o FoldBackup conta o tempo online dos jogadores, a maioria dos mundos não atinge esses tetos (no `POWER`, jogar poucas horas por dia costuma manter cerca de metade do limite; no `GFS`, como períodos vazios são ignorados, as cotas de longo prazo ainda se completam ao longo do tempo). Snapshots `PIN` são mantidos fora da cota; se os limites `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` forem atingidos, a fase 2 continuará removendo a partir do snapshot desprotegido mais antigo.
+
+**Faixas recomendadas no modo `POWER`:**
+
+| Faixa | `keepRecentSnapshots` | `r0` | `d0` | `p` | `q` | `maxGapDays` | 3 Dias (72h) | 1 Semana (7d) | 1 Mês (30d) | 1 Ano (365d) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alta Densidade (1 nível acima) | `96` *(48h)* | `0.0` | `3.0` | `1.25` | `4.0` | `14` | **144** *(todos)* | **249** | **387** | **539** |
+| Equilibrado (padrão atual) | `64` *(32h)* | `0.0` | `2.0` | `1.5` | `4.0` | `30` | **124** | **178** *(pico 179)* | **231** *(pico 232)* | **268** *(pico 271)* |
+| Compacto (1 nível abaixo) | `24` *(12h)* | `0.0` | `1.0` | `1.65` | `4.0` | `30` | **83** | **98** | **111** | **128** *(pico 129)* |
+
+- *Pico* refere-se à oscilação local de ±1–3 snapshots causada pelas transições discretas em potências de dois durante operação contínua 24/7.
+
+**Faixas recomendadas no modo `GFS`:**
+
+| Faixa | `keepRecentSnapshots` | `hourly` | `daily` | `weekly` | `monthly` | 3 Dias (72h) | 1 Semana (7d) | 1 Mês (30d) | 1 Ano (365d) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alta Densidade (1 nível acima) | `96` *(48h)* | `168` | `30` | `12` | `24` | **120** | **216** | **239** *(238–239)* | **258** *(253–258)* |
+| Equilibrado (padrão atual) | `64` *(32h)* | `72` | `14` | `8` | `12` | **104** | **108** | **119** *(116–119)* | **132** *(128–132)* |
+| Compacto (1 nível abaixo) | `24` *(12h)* | `24` | `7` | `4` | `12` | **38** | **42** *(41–42)* | **46** *(43–46)* | **56** *(53–56)* |
+
+- A faixa Compacta reduz `keepRecentSnapshots` para `24` (12 horas) para que o padrão `64` (32 horas) não encubra totalmente `hourly = 24`; se você alterar apenas `[retention.thinning.gfs]` para `24 / 7 / 4 / 12` mantendo `keepRecentSnapshots = 64`, os tetos de 3 dias / 1 semana / 1 mês / 1 ano serão **66** *(65–66)* / **70** *(68–70)* / **73** *(70–73)* / **83** *(81–83)*.
+- Os intervalos entre parênteses refletem variações quando o momento inicial cruza diferentes limites de semana ou mês civil; o teto máximo é o maior valor.
+
+</details>
+
 ## Comandos Comuns no Jogo
 
 | Comando | Finalidade |
@@ -342,10 +418,21 @@ O arquivo de configuração fica localizado em `config/foldbackup-server.toml` n
 | `scheduling.savePauseStallSeconds` | `300` | Cancelar o backup e restaurar o salvamento automático do mundo quando a verificação do mundo não avançar durante esse tempo; 0 desativa a verificação |
 | `scheduling.backupOnStart` | `false` | Fazer backup ao iniciar |
 | `scheduling.backupOnStop` | `false` | Fazer backup ao desligar |
-| `retention.enabled` | `true` | Ativar limpeza automática |
+| `retention.enabled` | `true` | Ativar limpeza automática (inclui redução ativa e limites de idade, tamanho e espaço livre) |
 | `retention.maxSizeGB` | `50` | Tamanho alvo do repositório após a limpeza, em GiB; 0 significa ilimitado |
 | `retention.minFreeSpaceGB` | `5` | Espaço livre alvo no sistema de arquivos, em GiB; 0 desativa este limite |
 | `retention.maxAgeDays` | `0` | Tempo máximo de retenção de snapshots, em dias; 0 significa ilimitado |
+| `retention.thinning.mode` | `OFF` | Modo de redução ativa; pode ser `OFF` (desativado, apenas limites de idade/tamanho/espaço), `POWER` (redução por lei de potência) ou `GFS` (retenção por hora/dia/semana/mês) |
+| `retention.thinning.keepRecentSnapshots` | `64` | Compartilhado por `POWER` e `GFS`: protege os N snapshots mais recentes da redução ativa; 0 isenta apenas o mais recente recém-criado |
+| `retention.thinning.power.r0` | `0.0` | Modo `POWER`: densidade alvo no platô próximo (snapshots/dia, intervalo 0.0–1440.0); `0.0` acompanha automaticamente `1440 / scheduling.intervalMinutes` |
+| `retention.thinning.power.d0` | `2.0` | Modo `POWER`: dias de transição do platô (intervalo 0.01–365.0); mantém quase tudo nesta janela antes do decaimento suave |
+| `retention.thinning.power.p` | `1.5` | Modo `POWER`: expoente de decaimento em lei de potência (intervalo 1.05–3.00, recomendado 1.25–1.65; maior valor = mais esparso) |
+| `retention.thinning.power.q` | `4.0` | Modo `POWER`: nitidez da transição do platô (intervalo 1.0–12.0; maior valor = transição mais abrupta) |
+| `retention.thinning.power.maxGapDays` | `30` | Modo `POWER`: intervalo máximo permitido para snapshots antigos em dias (intervalo 0–36500); 0 significa sem limite |
+| `retention.thinning.gfs.hourly` | `72` | Modo `GFS`: divide por horas naturais e mantém o 1 mais recente de cada hora com snapshots, preservando os N últimos; 0 desativa este nível |
+| `retention.thinning.gfs.daily` | `14` | Modo `GFS`: divide por dias naturais e mantém o 1 mais recente de cada dia com snapshots, preservando os N últimos; 0 desativa este nível |
+| `retention.thinning.gfs.weekly` | `8` | Modo `GFS`: divide por semanas naturais (início na segunda-feira) e mantém o 1 mais recente de cada semana com snapshots, preservando as N últimas; 0 desativa este nível |
+| `retention.thinning.gfs.monthly` | `12` | Modo `GFS`: divide por meses naturais e mantém o 1 mais recente de cada mês com snapshots, preservando os N últimos; 0 desativa este nível |
 | `performance.regionThreads` | `0` | Número de threads de trabalho; 0 seleciona automaticamente |
 | `performance.regionMemoryLimitMB` | `0` | Limite de memória para tarefas em streaming; 0 seleciona automaticamente |
 | `logging.progressLogIntervalSeconds` | `3` | Segundos entre mensagens de log de progresso (1 é o mais detalhado, 300 é o mais resumido) |
@@ -353,9 +440,9 @@ O arquivo de configuração fica localizado em `config/foldbackup-server.toml` n
 | `localization.autoDetectPlayerLanguage` | `true` | Usar o idioma informado por cada jogador quando for suportado |
 
 > [!WARNING]
-> **A limpeza automática pode excluir todos os snapshots não fixados.** Os limites padrão restringem apenas o tamanho do repositório (50 GiB) e o espaço livre (5 GiB), portanto a limpeza automática pode excluir snapshots recentes para atingir essas metas.
+> **A limpeza automática pode excluir todos os snapshots desprotegidos.** A redução ativa vem desativada por padrão (`retention.thinning.mode = "OFF"`), restringindo apenas o tamanho do repositório (50 GiB) e o espaço livre (5 GiB), portanto a limpeza automática pode excluir snapshots recentes para atingir essas metas; mesmo com a redução ativa ligada, `keepRecentSnapshots` protege apenas contra a redução ativa e a fase 2 continuará removendo dos mais antigos quando os limites de idade, capacidade ou espaço livre forem atingidos.
 >
-> Use `/foldbackup pin <snapshot-id>` (ou pela CLI/TUI) para proteger snapshots importantes, defina os três limites de limpeza como 0 para desativar a exclusão automática ou desative a limpeza automática com `retention.enabled`.
+> Use `/foldbackup pin <snapshot-id>` (ou pela CLI/TUI) para ativar a proteção de snapshot (`PIN`) e isentá-los tanto da redução ativa quanto dos limites rígidos; definir `maxSizeGB`, `minFreeSpaceGB` e `maxAgeDays` como 0 desativa apenas os limites de idade/capacidade/espaço livre—para desativar completamente toda a limpeza automática, defina `retention.enabled` como `false` (ou mantenha também `retention.thinning.mode = "OFF"`).
 
 `general.excludePatterns` corresponde a caminhos relativos ao diretório do mundo, usando `/` como separador de caminho e sem `/` inicial. Por padrão, exclui `**/session.lock`, `**/backups`, `**/.backups`, `**/*.wip` e `**/DistantHorizons.sqlite`. Se um diretório corresponder, toda a sua subárvore será excluída, e uma `/` final (como `backups/`) corresponde apenas a diretórios. Para as opções de filtragem ao criar snapshots offline via CLI / TUI, consulte "Criar um Backup" acima.
 

@@ -157,6 +157,53 @@ class SnapshotReclamationEstimatorTest {
         assertEquals(40L, candidates.getFirst().uniqueBytes);
     }
 
+    @Test
+    void twoStageDeletionChainMatchesBetweenHotIndexAndManifests(@TempDir Path tempDir) throws Exception {
+        // Snapshots: S1(epoch 1: SHARED_12, U1), S2(epoch 2: SHARED_12, SHARED_23, U2),
+        // S3(epoch 3: SHARED_23, U3), S4(epoch 4, pinned: U4), S5(epoch 5: U5)
+        Map<String, Long> sizes = Map.of(
+                "SHARED_12", 100L,
+                "SHARED_23", 40L,
+                "U1", 10L,
+                "U2", 20L,
+                "U3", 30L,
+                "U4", 50L,
+                "U5", 60L);
+        SnapshotManifest s1 = canonicalSnapshot("S-20260901_100000", 1L, sizes, "SHARED_12", "U1");
+        SnapshotManifest s2 = canonicalSnapshot("S-20260901_110000", 2L, sizes, "SHARED_12", "SHARED_23", "U2");
+        SnapshotManifest s3 = canonicalSnapshot("S-20260901_120000", 3L, sizes, "SHARED_23", "U3");
+        SnapshotManifest s4 = canonicalSnapshot("S-20260901_130000", 4L, sizes, "U4");
+        s4.setPinned(true);
+        SnapshotManifest s5 = canonicalSnapshot("S-20260901_140000", 5L, sizes, "U5");
+
+        SnapshotStore store = new SnapshotStore(tempDir);
+        for (SnapshotManifest m : List.of(s1, s2, s3, s4, s5)) {
+            store.saveSnapshot(m);
+        }
+
+        // Phase 1 deletes epoch 2: reclaims only U2 (20). Phase 2 sees epoch 1 (110: U1+SHARED_12), epoch 3 (70: U3+SHARED_23), epoch 5 (60).
+        var fromManifests = SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(
+                List.of(s5, s3, s1, s4, s2), List.of(2L));
+        var fromIndex = SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(
+                store.getIndex(), List.of(2L));
+
+        assertEquals(fromManifests, fromIndex);
+        assertEquals(List.of(new SnapshotReclamationEstimator.DeletionEstimate(2L, "S-20260901_110000", 20L, 20L)),
+                fromIndex.phase1Chain());
+        assertEquals(List.of(
+                        new SnapshotReclamationEstimator.DeletionEstimate(1L, "S-20260901_100000", 110L, 130L),
+                        new SnapshotReclamationEstimator.DeletionEstimate(3L, "S-20260901_120000", 70L, 200L),
+                        new SnapshotReclamationEstimator.DeletionEstimate(5L, "S-20260901_140000", 60L, 260L)),
+                fromIndex.phase2Chain());
+        assertEquals(310L, fromIndex.deduplicatedBlobBytes());
+
+        // Attempting to put pinned snapshot in phase 1 must fail fast on both paths.
+        assertThrows(IllegalArgumentException.class,
+                () -> SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(store.getIndex(), List.of(4L)));
+        assertThrows(IllegalArgumentException.class,
+                () -> SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(List.of(s1, s4), List.of(4L)));
+    }
+
     private static SnapshotManifest canonicalSnapshot(String id, long epoch, Map<String, Long> sizes, String... keys) {
         SnapshotManifest manifest = new SnapshotManifest(id, epoch, "world");
         long totalCompressed = 0L;

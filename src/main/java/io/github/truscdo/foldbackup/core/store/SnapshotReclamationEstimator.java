@@ -16,6 +16,16 @@ public final class SnapshotReclamationEstimator {
     public record DeletionEstimate(long epochSeconds, String snapshotId, long reclaimedBytes,
                                    long cumulativeReclaimedBytes) {}
 
+    /** 两阶段淘汰模拟链：先按阶段 1 主动抽稀扣除，再在残余存活集上按最旧优先继续推演阶段 2。 */
+    public record TwoStageDeletionChain(List<DeletionEstimate> phase1Chain,
+                                        List<DeletionEstimate> phase2Chain,
+                                        long deduplicatedBlobBytes) {
+        public TwoStageDeletionChain {
+            phase1Chain = List.copyOf(phase1Chain);
+            phase2Chain = List.copyOf(phase2Chain);
+        }
+    }
+
     /** Per-snapshot space breakdown derived from the full repository reference ledger. */
     public record SnapshotSpace(long epochSeconds, String snapshotId, long uniqueBytes,
                                 long sharedBytes, long reclaimBytes, boolean pinned) {}
@@ -196,35 +206,12 @@ public final class SnapshotReclamationEstimator {
         }
         int snapCount = index.snapshotCount();
         int blobCount = index.blobCount();
-        int[] totalRefs = new int[blobCount];
-        int[] seenMark = new int[blobCount];
-        int mark = 0;
-
-        List<Long> pinnedEpochs = new ArrayList<>();
-        long logicalBytes = 0L;
-
-        // MetadataIndex 内快照严格按 epoch 降序（最新在 0，最旧在 snapCount - 1）
-        for (int s = snapCount - 1; s >= 0; s--) {
-            MetadataIndex.HotSnapshot snap = index.snapshotAt(s);
-            SnapshotHeader header = snap.header();
-            if (header.pinned()) {
-                pinnedEpochs.add(header.epochSeconds());
-            }
-            logicalBytes = Math.addExact(logicalBytes, header.summary().totalCompressedBytes());
-
-            mark++;
-            int[] mappings = snap.mappingIds();
-            for (int m : mappings) {
-                int blobId = index.mappingBlobId(m);
-                if (seenMark[blobId] != mark) {
-                    seenMark[blobId] = mark;
-                    totalRefs[blobId]++;
-                }
-            }
-        }
+        HotRefLedger ledger = buildHotRefLedger(index);
 
         // Algorithm 2: 最旧优先删除链（s = snapCount - 1 .. 0）
-        int[] simRefs = totalRefs.clone();
+        int[] simRefs = ledger.totalRefs().clone();
+        int[] seenMark = new int[blobCount];
+        int mark = 0;
         List<DeletionEstimate> chain = new ArrayList<>(snapCount);
         Map<Long, Long> reclaimByEpoch = new HashMap<>(Math.max(4, snapCount * 2));
         long cumulativeReclaimed = 0L;
@@ -234,23 +221,15 @@ public final class SnapshotReclamationEstimator {
             if (header.pinned()) {
                 continue;
             }
-            long step = 0L;
             mark++;
-            for (int m : snap.mappingIds()) {
-                int blobId = index.mappingBlobId(m);
-                if (seenMark[blobId] != mark) {
-                    seenMark[blobId] = mark;
-                    if (--simRefs[blobId] == 0) {
-                        step = Math.addExact(step, index.blobCompressedSize(blobId));
-                    }
-                }
-            }
+            long step = decrementHotSnapshotRefs(index, snap, simRefs, seenMark, mark);
             cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
             chain.add(new DeletionEstimate(header.epochSeconds(), header.snapshotId(), step, cumulativeReclaimed));
             reclaimByEpoch.put(header.epochSeconds(), cumulativeReclaimed);
         }
 
         // 每快照 Unique / Shared / Reclaim
+        int[] totalRefs = ledger.totalRefs();
         Map<Long, SnapshotSpace> spacesByEpoch = new HashMap<>(Math.max(4, snapCount * 2));
         long totalUniqueBytes = 0L;
         for (int s = 0; s < snapCount; s++) {
@@ -295,13 +274,14 @@ public final class SnapshotReclamationEstimator {
         }
         long partialSharedBytes = Math.subtractExact(totalSharedBytes, globalSharedBytes);
 
+        List<Long> pinnedEpochs = ledger.pinnedEpochs();
         long pinnedHeldBytes = pinnedEpochs.isEmpty()
                 ? 0L
                 : computeSubsetReclaimPrimitive(pinnedEpochs, index, totalRefs);
 
         RepositorySpaceSummary summary = new RepositorySpaceSummary(
                 deduplicatedBlobBytes, indexBytes, totalUniqueBytes, totalSharedBytes,
-                globalSharedBytes, partialSharedBytes, logicalBytes,
+                globalSharedBytes, partialSharedBytes, ledger.logicalBytes(),
                 pinnedEpochs.size(), pinnedHeldBytes);
 
         return new RepositorySpaceAnalysis(index, totalRefs, spacesByEpoch, chain, summary);
@@ -315,6 +295,133 @@ public final class SnapshotReclamationEstimator {
 
     public static List<DeletionEstimate> evaluateDeletionChain(MetadataIndex index) {
         return analyze(index, 0L).deletionChain();
+    }
+
+    /**
+     * 基于冻结热核索引推演两阶段淘汰链：先扣除阶段 1 主动抽稀淘汰集合的引用计数，
+     * 再在残余存活快照上按最旧优先继续计算阶段 2 累计可回收字节。
+     */
+    public static TwoStageDeletionChain evaluateTwoStageDeletionChain(
+            MetadataIndex index, Collection<Long> phase1Epochs) {
+        Objects.requireNonNull(index, "index");
+        Objects.requireNonNull(phase1Epochs, "phase1Epochs");
+        if (phase1Epochs.isEmpty()) {
+            RepositorySpaceAnalysis analysis = analyze(index, 0L);
+            return new TwoStageDeletionChain(
+                    List.of(), analysis.deletionChain(), analysis.summary().deduplicatedBlobBytes());
+        }
+
+        HotRefLedger ledger = buildHotRefLedger(index);
+        int[] totalRefs = ledger.totalRefs();
+        long deduplicatedBlobBytes = 0L;
+        for (int b = 0; b < totalRefs.length; b++) {
+            if (totalRefs[b] > 0) {
+                deduplicatedBlobBytes = Math.addExact(deduplicatedBlobBytes, index.blobCompressedSize(b));
+            }
+        }
+
+        List<Long> sortedPhase1 = validateAndSortPhase1(phase1Epochs, epoch -> {
+            SnapshotHeader h = index.findHeader(epoch);
+            if (h == null) {
+                throw new IllegalArgumentException("Unknown phase-1 snapshot epoch: " + epoch);
+            }
+            if (h.pinned()) {
+                throw new IllegalArgumentException("Phase-1 thinning cannot evict pinned snapshot: " + h.snapshotId());
+            }
+        });
+        Set<Long> phase1Set = new HashSet<>(sortedPhase1);
+
+        int[] simRefs = totalRefs.clone();
+        int[] seenMark = new int[index.blobCount()];
+        int mark = 0;
+        long cumulativeReclaimed = 0L;
+
+        List<DeletionEstimate> phase1Chain = new ArrayList<>(sortedPhase1.size());
+        for (long epoch : sortedPhase1) {
+            int idx = index.findSnapshotIndex(epoch);
+            MetadataIndex.HotSnapshot snap = index.snapshotAt(idx);
+            mark++;
+            long step = decrementHotSnapshotRefs(index, snap, simRefs, seenMark, mark);
+            cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
+            phase1Chain.add(new DeletionEstimate(
+                    epoch, snap.header().snapshotId(), step, cumulativeReclaimed));
+        }
+
+        int snapCount = index.snapshotCount();
+        List<DeletionEstimate> phase2Chain = new ArrayList<>(Math.max(0, snapCount - sortedPhase1.size()));
+        for (int s = snapCount - 1; s >= 0; s--) {
+            MetadataIndex.HotSnapshot snap = index.snapshotAt(s);
+            SnapshotHeader header = snap.header();
+            if (header.pinned() || phase1Set.contains(header.epochSeconds())) {
+                continue;
+            }
+            mark++;
+            long step = decrementHotSnapshotRefs(index, snap, simRefs, seenMark, mark);
+            cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
+            phase2Chain.add(new DeletionEstimate(
+                    header.epochSeconds(), header.snapshotId(), step, cumulativeReclaimed));
+        }
+
+        return new TwoStageDeletionChain(phase1Chain, phase2Chain, deduplicatedBlobBytes);
+    }
+
+    private record HotRefLedger(int[] totalRefs, List<Long> pinnedEpochs, long logicalBytes) {}
+
+    private static HotRefLedger buildHotRefLedger(MetadataIndex index) {
+        int snapCount = index.snapshotCount();
+        int blobCount = index.blobCount();
+        int[] totalRefs = new int[blobCount];
+        int[] seenMark = new int[blobCount];
+        int mark = 0;
+        List<Long> pinnedEpochs = new ArrayList<>();
+        long logicalBytes = 0L;
+
+        // MetadataIndex 内快照严格按 epoch 降序（最新在 0，最旧在 snapCount - 1）
+        for (int s = snapCount - 1; s >= 0; s--) {
+            MetadataIndex.HotSnapshot snap = index.snapshotAt(s);
+            SnapshotHeader header = snap.header();
+            if (header.pinned()) {
+                pinnedEpochs.add(header.epochSeconds());
+            }
+            logicalBytes = Math.addExact(logicalBytes, header.summary().totalCompressedBytes());
+
+            mark++;
+            for (int m : snap.mappingIds()) {
+                int blobId = index.mappingBlobId(m);
+                if (seenMark[blobId] != mark) {
+                    seenMark[blobId] = mark;
+                    totalRefs[blobId]++;
+                }
+            }
+        }
+        return new HotRefLedger(totalRefs, pinnedEpochs, logicalBytes);
+    }
+
+    private static long decrementHotSnapshotRefs(
+            MetadataIndex index, MetadataIndex.HotSnapshot snap, int[] simRefs, int[] seenMark, int mark) {
+        long step = 0L;
+        for (int m : snap.mappingIds()) {
+            int blobId = index.mappingBlobId(m);
+            if (seenMark[blobId] != mark) {
+                seenMark[blobId] = mark;
+                if (--simRefs[blobId] == 0) {
+                    step = Math.addExact(step, index.blobCompressedSize(blobId));
+                }
+            }
+        }
+        return step;
+    }
+
+    private static List<Long> validateAndSortPhase1(
+            Collection<Long> phase1Epochs, java.util.function.LongConsumer validator) {
+        Set<Long> unique = new LinkedHashSet<>(phase1Epochs);
+        List<Long> sorted = new ArrayList<>(unique.size());
+        for (long epoch : unique) {
+            validator.accept(epoch);
+            sorted.add(epoch);
+        }
+        sorted.sort(Long::compare);
+        return sorted;
     }
 
     private static long computeSubsetReclaimPrimitive(Collection<Long> subsetEpochs,
@@ -364,47 +471,11 @@ public final class SnapshotReclamationEstimator {
         if (indexBytes < 0L) {
             throw new IllegalArgumentException("indexBytes must be nonnegative");
         }
-        Map<String, Long> sizes = collectBlobSizes(snapshots);
-        List<SnapshotManifest> sorted = new ArrayList<>(snapshots);
-        sorted.sort(Comparator.comparingLong(SnapshotManifest::getEpochSeconds));
-
-        Map<Long, SnapshotManifest> snapshotsByEpoch = new HashMap<>(sorted.size());
-        Map<Long, Set<String>> pathsByEpoch = new HashMap<>(sorted.size());
-        Map<String, Integer> totalRefs = new HashMap<>(sizes.size());
-        List<Long> pinnedEpochs = new ArrayList<>();
-        long logicalBytes = 0L;
-
-        for (SnapshotManifest snapshot : sorted) {
-            long epochSeconds = snapshot.getEpochSeconds();
-            String id = Objects.requireNonNull(snapshot.getSnapshotId(), "snapshotId");
-            Set<String> paths = new HashSet<>();
-            if (snapshot.getRegions() != null) {
-                snapshot.getRegions().forEach(entry -> paths.add(entry.getBlobPath()));
-            }
-            if (snapshot.getExtraFiles() != null) {
-                snapshot.getExtraFiles().forEach(entry -> paths.add(entry.getBlobPath()));
-            }
-            if (pathsByEpoch.putIfAbsent(epochSeconds, paths) != null) {
-                throw new IllegalArgumentException("Duplicate snapshot epoch: " + epochSeconds);
-            }
-            snapshotsByEpoch.put(epochSeconds, snapshot);
-            if (snapshot.isPinned()) {
-                pinnedEpochs.add(epochSeconds);
-            }
-            if (snapshot.getSummary() != null) {
-                logicalBytes = Math.addExact(logicalBytes, snapshot.getSummary().getTotalCompressedBytes());
-            }
-            for (String path : paths) {
-                if (path == null || path.isBlank()) {
-                    throw new IllegalArgumentException("Missing blob path in " + id);
-                }
-                Long size = sizes.get(path);
-                if (size == null || size < 0) {
-                    throw new IllegalArgumentException("Missing or negative manifest blob size: " + path);
-                }
-                totalRefs.merge(path, 1, Math::addExact);
-            }
-        }
+        ManifestLedger ledger = buildManifestLedger(snapshots);
+        List<SnapshotManifest> sorted = ledger.sorted();
+        Map<Long, Set<String>> pathsByEpoch = ledger.pathsByEpoch();
+        Map<String, Integer> totalRefs = ledger.totalRefs();
+        Map<String, Long> sizes = ledger.sizes();
 
         // Algorithm 2: continuous oldest-first deletion chain skipping pinned snapshots
         Map<String, Integer> simRefs = new HashMap<>(totalRefs);
@@ -415,14 +486,8 @@ public final class SnapshotReclamationEstimator {
             if (snapshot.isPinned()) {
                 continue;
             }
-            long step = 0L;
             long epochSeconds = snapshot.getEpochSeconds();
-            for (String path : pathsByEpoch.get(epochSeconds)) {
-                int remaining = simRefs.compute(path, (key, count) -> count - 1);
-                if (remaining == 0) {
-                    step = Math.addExact(step, sizes.get(path));
-                }
-            }
+            long step = decrementManifestRefs(pathsByEpoch.get(epochSeconds), simRefs, sizes);
             cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
             chain.add(new DeletionEstimate(epochSeconds, snapshot.getSnapshotId(), step, cumulativeReclaimed));
             reclaimByEpoch.put(epochSeconds, cumulativeReclaimed);
@@ -469,17 +534,145 @@ public final class SnapshotReclamationEstimator {
         long partialSharedBytes = Math.subtractExact(totalSharedBytes, globalSharedBytes);
 
         // Held(P) = Reclaim(P) via Algorithm 1
+        List<Long> pinnedEpochs = ledger.pinnedEpochs();
         long pinnedHeldBytes = pinnedEpochs.isEmpty()
                 ? 0L
                 : computeSubsetReclaim(pinnedEpochs, pathsByEpoch, totalRefs, sizes);
 
         RepositorySpaceSummary summary = new RepositorySpaceSummary(
                 deduplicatedBlobBytes, indexBytes, totalUniqueBytes, totalSharedBytes,
-                globalSharedBytes, partialSharedBytes, logicalBytes,
+                globalSharedBytes, partialSharedBytes, ledger.logicalBytes(),
                 pinnedEpochs.size(), pinnedHeldBytes);
 
-        return new RepositorySpaceAnalysis(snapshotsByEpoch, pathsByEpoch, sizes, totalRefs,
+        return new RepositorySpaceAnalysis(ledger.snapshotsByEpoch(), pathsByEpoch, sizes, totalRefs,
                 spacesByEpoch, chain, summary);
+    }
+
+    /**
+     * 基于快照清单列表推演两阶段淘汰链（先扣除阶段 1 抽稀集合，再推演阶段 2 最旧优先链）。
+     */
+    public static TwoStageDeletionChain evaluateTwoStageDeletionChain(
+            List<SnapshotManifest> snapshots, Collection<Long> phase1Epochs) {
+        Objects.requireNonNull(snapshots, "snapshots");
+        Objects.requireNonNull(phase1Epochs, "phase1Epochs");
+        if (phase1Epochs.isEmpty()) {
+            RepositorySpaceAnalysis analysis = analyze(snapshots, 0L);
+            return new TwoStageDeletionChain(
+                    List.of(), analysis.deletionChain(), analysis.summary().deduplicatedBlobBytes());
+        }
+
+        ManifestLedger ledger = buildManifestLedger(snapshots);
+        Map<Long, SnapshotManifest> byEpoch = ledger.snapshotsByEpoch();
+        Map<Long, Set<String>> pathsByEpoch = ledger.pathsByEpoch();
+        Map<String, Integer> totalRefs = ledger.totalRefs();
+        Map<String, Long> sizes = ledger.sizes();
+
+        long deduplicatedBlobBytes = 0L;
+        for (String path : totalRefs.keySet()) {
+            deduplicatedBlobBytes = Math.addExact(deduplicatedBlobBytes, sizes.get(path));
+        }
+
+        List<Long> sortedPhase1 = validateAndSortPhase1(phase1Epochs, epoch -> {
+            SnapshotManifest m = byEpoch.get(epoch);
+            if (m == null) {
+                throw new IllegalArgumentException("Unknown phase-1 snapshot epoch: " + epoch);
+            }
+            if (m.isPinned()) {
+                throw new IllegalArgumentException("Phase-1 thinning cannot evict pinned snapshot: " + m.getSnapshotId());
+            }
+        });
+        Set<Long> phase1Set = new HashSet<>(sortedPhase1);
+
+        Map<String, Integer> simRefs = new HashMap<>(totalRefs);
+        long cumulativeReclaimed = 0L;
+
+        List<DeletionEstimate> phase1Chain = new ArrayList<>(sortedPhase1.size());
+        for (long epoch : sortedPhase1) {
+            SnapshotManifest m = byEpoch.get(epoch);
+            long step = decrementManifestRefs(pathsByEpoch.get(epoch), simRefs, sizes);
+            cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
+            phase1Chain.add(new DeletionEstimate(epoch, m.getSnapshotId(), step, cumulativeReclaimed));
+        }
+
+        List<SnapshotManifest> sorted = ledger.sorted();
+        List<DeletionEstimate> phase2Chain = new ArrayList<>(Math.max(0, sorted.size() - sortedPhase1.size()));
+        for (SnapshotManifest snapshot : sorted) {
+            long epoch = snapshot.getEpochSeconds();
+            if (snapshot.isPinned() || phase1Set.contains(epoch)) {
+                continue;
+            }
+            long step = decrementManifestRefs(pathsByEpoch.get(epoch), simRefs, sizes);
+            cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
+            phase2Chain.add(new DeletionEstimate(epoch, snapshot.getSnapshotId(), step, cumulativeReclaimed));
+        }
+
+        return new TwoStageDeletionChain(phase1Chain, phase2Chain, deduplicatedBlobBytes);
+    }
+
+    private record ManifestLedger(
+            List<SnapshotManifest> sorted,
+            Map<Long, SnapshotManifest> snapshotsByEpoch,
+            Map<Long, Set<String>> pathsByEpoch,
+            Map<String, Long> sizes,
+            Map<String, Integer> totalRefs,
+            List<Long> pinnedEpochs,
+            long logicalBytes) {}
+
+    private static ManifestLedger buildManifestLedger(List<SnapshotManifest> snapshots) {
+        Map<String, Long> sizes = collectBlobSizes(snapshots);
+        List<SnapshotManifest> sorted = new ArrayList<>(snapshots);
+        sorted.sort(Comparator.comparingLong(SnapshotManifest::getEpochSeconds));
+
+        Map<Long, SnapshotManifest> snapshotsByEpoch = new HashMap<>(sorted.size());
+        Map<Long, Set<String>> pathsByEpoch = new HashMap<>(sorted.size());
+        Map<String, Integer> totalRefs = new HashMap<>(sizes.size());
+        List<Long> pinnedEpochs = new ArrayList<>();
+        long logicalBytes = 0L;
+
+        for (SnapshotManifest snapshot : sorted) {
+            long epochSeconds = snapshot.getEpochSeconds();
+            String id = Objects.requireNonNull(snapshot.getSnapshotId(), "snapshotId");
+            Set<String> paths = new HashSet<>();
+            if (snapshot.getRegions() != null) {
+                snapshot.getRegions().forEach(entry -> paths.add(entry.getBlobPath()));
+            }
+            if (snapshot.getExtraFiles() != null) {
+                snapshot.getExtraFiles().forEach(entry -> paths.add(entry.getBlobPath()));
+            }
+            if (pathsByEpoch.putIfAbsent(epochSeconds, paths) != null) {
+                throw new IllegalArgumentException("Duplicate snapshot epoch: " + epochSeconds);
+            }
+            snapshotsByEpoch.put(epochSeconds, snapshot);
+            if (snapshot.isPinned()) {
+                pinnedEpochs.add(epochSeconds);
+            }
+            if (snapshot.getSummary() != null) {
+                logicalBytes = Math.addExact(logicalBytes, snapshot.getSummary().getTotalCompressedBytes());
+            }
+            for (String path : paths) {
+                if (path == null || path.isBlank()) {
+                    throw new IllegalArgumentException("Missing blob path in " + id);
+                }
+                Long size = sizes.get(path);
+                if (size == null || size < 0) {
+                    throw new IllegalArgumentException("Missing or negative manifest blob size: " + path);
+                }
+                totalRefs.merge(path, 1, Math::addExact);
+            }
+        }
+        return new ManifestLedger(sorted, snapshotsByEpoch, pathsByEpoch, sizes, totalRefs, pinnedEpochs, logicalBytes);
+    }
+
+    private static long decrementManifestRefs(
+            Set<String> paths, Map<String, Integer> simRefs, Map<String, Long> sizes) {
+        long step = 0L;
+        for (String path : paths) {
+            int remaining = simRefs.compute(path, (key, count) -> count - 1);
+            if (remaining == 0) {
+                step = Math.addExact(step, sizes.get(path));
+            }
+        }
+        return step;
     }
 
     /** Convenience helper for estimating reclamation of an arbitrary subset of snapshots. */

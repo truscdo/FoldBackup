@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.*;
+import java.time.ZonedDateTime;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -394,5 +395,189 @@ class CapacityCleanupTest {
         assertEquals(List.of(OLD), store.listSnapshots());
         assertTrue(Files.exists(root.resolve(pinnedBlob)));
         assertTrue(Files.exists(root.resolve(freshBlob)));
+    }
+
+    @Test void activeThinningCommitsAndGcsWithoutHardLimitsAndHotReloadsViaCoordinator() throws Exception {
+        var store = new SnapshotStore(root);
+        store.ensureInitialized();
+        String anchorBlob = blob("anchor", 1024);
+        store.saveSnapshot(snapshot("S-20260901_000000", 1_000L, "anchor"));
+        String mid1Blob = blob("mid1", 2048);
+        store.saveSnapshot(snapshot("S-20260901_000100", 1_100L, "mid1"));
+        String mid2Blob = blob("mid2", 2048);
+        store.saveSnapshot(snapshot("S-20260901_000200", 1_200L, "mid2"));
+        // Save with OFF first
+        var dynamicPolicy = new java.util.concurrent.atomic.AtomicReference<>(new RetentionPolicy()
+                .setThinningPolicy(new ThinningPolicy().setMode(ThinningMode.OFF)));
+        Path world = Files.createDirectory(root.resolve("world"));
+        Files.writeString(world.resolve("level.dat"), "world-data");
+        var blobs = new BlobStore(root, 6);
+        var coordinator = BackupCoordinator.withDynamicRetention(
+                new BackupContext(world, "world", "test"), store,
+                new RegionProcessor(store::getIndex, blobs, 6), dynamicPolicy::get);
+
+        String recentBlob = blob("recent", 1024);
+        store.saveSnapshot(snapshot("S-20260901_000300", 1_300L, "recent"), dynamicPolicy.get());
+        assertEquals(4, store.listSnapshots().size());
+        assertTrue(Files.exists(root.resolve(mid1Blob)));
+
+        // Enable POWER thinning dynamically with zero hard limits
+        dynamicPolicy.set(new RetentionPolicy()
+                .setThinningPolicy(new ThinningPolicy()
+                        .setMode(ThinningMode.POWER)
+                        .setKeepRecentSnapshots(2)
+                        .setPowerMaxGapDays(0)));
+
+        var latest = coordinator.runBackup(new TaskRegistry().startTask(TaskType.BACKUP).setRunning());
+        // Anchor (1000), recent (1300), and newly committed snapshot must survive; mid1 and mid2 are thinned!
+        assertEquals(List.of(latest.getSnapshotId(), "S-20260901_000300", "S-20260901_000000"),
+                store.listSnapshots());
+        assertTrue(Files.exists(root.resolve(anchorBlob)));
+        assertTrue(Files.exists(root.resolve(recentBlob)));
+        assertFalse(Files.exists(root.resolve(mid1Blob)));
+        assertFalse(Files.exists(root.resolve(mid2Blob)));
+    }
+
+    @Test void stage2RejectionAbortsEntireCommitWithoutApplyingPhase1Thinning() throws Exception {
+        var store = new SnapshotStore(root);
+        store.ensureInitialized();
+        String anchorBlob = blob("anchor", 1024);
+        store.saveSnapshot(snapshot("S-20260901_000000", 1_000L, "anchor"));
+        String midBlob = blob("mid", 1024);
+        store.saveSnapshot(snapshot("S-20260901_000100", 1_100L, "mid"));
+        byte[] indexBefore = Files.readAllBytes(root.resolve("index.db"));
+
+        String hugeNewBlob = blob("huge", 20_000);
+        var policy = new RetentionPolicy()
+                .setMaxSizeBytes(500) // even after deleting everything, hugeNewBlob cannot fit
+                .setThinningPolicy(new ThinningPolicy()
+                        .setMode(ThinningMode.POWER)
+                        .setKeepRecentSnapshots(1)
+                        .setPowerMaxGapDays(0));
+
+        IOException error = assertThrows(IOException.class, () -> store.saveSnapshot(
+                snapshot("S-20260901_000200", 10_000L, "huge"), policy));
+        assertTrue(error.getMessage().contains("new snapshot cannot fit"));
+        assertArrayEquals(indexBefore, Files.readAllBytes(root.resolve("index.db")));
+        assertEquals(List.of("S-20260901_000100", "S-20260901_000000"), store.listSnapshots());
+        assertTrue(Files.exists(root.resolve(anchorBlob)));
+        assertTrue(Files.exists(root.resolve(midBlob)));
+        assertTrue(Files.exists(root.resolve(hugeNewBlob)));
+    }
+
+    @Test void clockRollbackNewSnapshotIsExemptFromThinningAndSoftQuotaStillWorks() throws Exception {
+        var store = new SnapshotStore(root);
+        store.ensureInitialized();
+        String pinnedBlob = blob("pinned", 5000);
+        var pinned = snapshot("S-20260901_000000", 1_000L, "pinned");
+        store.saveSnapshot(pinned);
+        assertTrue(store.setPinned(1_000L, true));
+
+        String midBlob = blob("mid", 2000);
+        store.saveSnapshot(snapshot("S-20260901_000100", 2_000L, "mid"));
+
+        String latestBlob = blob("latest", 2000);
+        store.saveSnapshot(snapshot("S-20260901_010000", 10_000L, "latest"));
+
+        // Commit a backdated snapshot (epoch 1500) with keepRecentSnapshots=0 and soft-quota maxSize=6000
+        String backdatedBlob = blob("backdated", 3000);
+        var policy = new RetentionPolicy()
+                .setMaxSizeBytes(6000)
+                .setThinningPolicy(new ThinningPolicy()
+                        .setMode(ThinningMode.POWER)
+                        .setKeepRecentSnapshots(0)
+                        .setPowerR0(12.0)
+                        .setPowerMaxGapDays(0));
+
+        var result = store.saveSnapshotWithResult(
+                snapshot("S-20260901_000050", 1_500L, "backdated"), policy);
+        assertTrue(result.capacityOverLimitBytes() > 0);
+        assertEquals(1, result.pinnedSnapshots());
+        // Phase 1 exempts backdated (1500) & pinned (1000) & latest (10000), evicts mid (2000);
+        // Phase 2 under soft quota keeps backdated (1500) & latest? Wait: latest (10000) is unpinned, capacity deficit still > 0, so Phase 2 deletes latest (10000)!
+        assertEquals(List.of("S-20260901_000050", "S-20260901_000000"), store.listSnapshots());
+        assertTrue(Files.exists(root.resolve(pinnedBlob)));
+        assertTrue(Files.exists(root.resolve(backdatedBlob)));
+        assertFalse(Files.exists(root.resolve(midBlob)));
+        assertFalse(Files.exists(root.resolve(latestBlob)));
+    }
+
+    @Test void powerThinningProtectsAnchorInPhase1ButPhase2AgeStillEvictsExpiredAnchor() throws Exception {
+        var store = new SnapshotStore(root);
+        store.ensureInitialized();
+        long now = System.currentTimeMillis() / 1000L;
+        long day = 86400L;
+
+        String anchorBlob = blob("anchor-age", 1024);
+        store.saveSnapshot(snapshot("S-20260901_000000", now - 10 * day, "anchor-age"));
+        String mid1Blob = blob("mid1-age", 1024);
+        store.saveSnapshot(snapshot("S-20260901_000100", now - 10 * day + 100L, "mid1-age"));
+        String mid2Blob = blob("mid2-age", 1024);
+        store.saveSnapshot(snapshot("S-20260901_000200", now - 10 * day + 200L, "mid2-age"));
+        String recentBlob = blob("recent-age", 1024);
+        store.saveSnapshot(snapshot("S-20260902_000000", now - 3600L, "recent-age"));
+
+        String freshBlob = blob("fresh-age", 1024);
+        var policy = new RetentionPolicy()
+                .setMaxAgeDays(3)
+                .setThinningPolicy(new ThinningPolicy()
+                        .setMode(ThinningMode.POWER)
+                        .setKeepRecentSnapshots(2)
+                        .setPowerMaxGapDays(0));
+
+        store.saveSnapshot(snapshot("S-20260903_000000", now, "fresh-age"), policy);
+
+        // Phase 1 POWER protects anchor (S0) and evicts crowded mid1 (S1), leaving S2 (span to S3 > allowedGap);
+        // Phase 2 AGE (maxAgeDays=3) then evicts expired S0 and S2, keeping only S3 and S4.
+        assertEquals(List.of("S-20260903_000000", "S-20260902_000000"), store.listSnapshots());
+        assertFalse(Files.exists(root.resolve(anchorBlob)));
+        assertFalse(Files.exists(root.resolve(mid1Blob)));
+        assertFalse(Files.exists(root.resolve(mid2Blob)));
+        assertTrue(Files.exists(root.resolve(recentBlob)));
+        assertTrue(Files.exists(root.resolve(freshBlob)));
+    }
+
+    @Test void gfsThinningCombinesWithPinnedProtectionAndPhase2CapacityLimit() throws Exception {
+        var store = new SnapshotStore(root);
+        store.ensureInitialized();
+
+        long marEpoch = ZonedDateTime.parse("2020-03-15T10:00:00Z").toEpochSecond();
+        long aprEpoch = ZonedDateTime.parse("2020-04-15T10:00:00Z").toEpochSecond();
+        long mayOldEpoch = ZonedDateTime.parse("2020-05-10T10:00:00Z").toEpochSecond();
+        long mayNewEpoch = ZonedDateTime.parse("2020-05-11T10:00:00Z").toEpochSecond();
+        long junEpoch = ZonedDateTime.parse("2020-06-15T10:00:00Z").toEpochSecond();
+
+        String marBlob = blob("gfs-mar", 2000);
+        store.saveSnapshot(snapshot("S-20200315_100000", marEpoch, "gfs-mar"));
+        assertTrue(store.setPinned(marEpoch, true));
+
+        String aprBlob = blob("gfs-apr", 2000);
+        store.saveSnapshot(snapshot("S-20200415_100000", aprEpoch, "gfs-apr"));
+        String mayOldBlob = blob("gfs-may-old", 3000);
+        store.saveSnapshot(snapshot("S-20200510_100000", mayOldEpoch, "gfs-may-old"));
+        String mayNewBlob = blob("gfs-may-new", 2000);
+        store.saveSnapshot(snapshot("S-20200511_100000", mayNewEpoch, "gfs-may-new"));
+
+        String junBlob = blob("gfs-jun", 2000);
+        var policy = new RetentionPolicy()
+                .setMaxSizeBytes(7500)
+                .setThinningPolicy(new ThinningPolicy()
+                        .setMode(ThinningMode.GFS)
+                        .setKeepRecentSnapshots(1)
+                        .setGfsHourly(0)
+                        .setGfsDaily(0)
+                        .setGfsWeekly(0)
+                        .setGfsMonthly(3));
+
+        store.saveSnapshot(snapshot("S-20200615_100000", junEpoch, "gfs-jun"), policy);
+
+        // Phase 1 GFS keeps top-3 monthly buckets (Jun, May->may-new, Apr) + pinned Mar, evicting may-old (3000B);
+        // Remaining 8000B + index.db still exceeds 7500B, so Phase 2 skips pinned Mar and evicts Apr (2000B).
+        assertEquals(List.of("S-20200615_100000", "S-20200511_100000", "S-20200315_100000"), store.listSnapshots());
+        assertTrue(Files.exists(root.resolve(marBlob)));
+        assertFalse(Files.exists(root.resolve(aprBlob)));
+        assertFalse(Files.exists(root.resolve(mayOldBlob)));
+        assertTrue(Files.exists(root.resolve(mayNewBlob)));
+        assertTrue(Files.exists(root.resolve(junBlob)));
     }
 }

@@ -26,7 +26,8 @@ El mismo archivo JAR puede instalarse como un mod de NeoForge o ejecutarse como 
 - **Copias de seguridad en línea**: Programa copias de seguridad basadas en el tiempo con jugadores conectados, inícialas manualmente o realiza copias opcionales al iniciar o detener el servidor.
 - **Copias de seguridad sin conexión**: Crea copias de seguridad de mundos con la TUI o la CLI sin iniciar el juego.
 - **Deduplicación de contenido**: El contenido sin cambios no ocupa espacio adicional en una nueva instantánea, y maneja los fallos de coincidencia provocados por la reordenación de sectores de chunks en Minecraft, la migración de chunks entre `.mca` y `.mcc`, los cambios en las marcas de tiempo de la cabecera de chunks de `.mca` y casos similares.
-- **Gestión de instantáneas**: Consulta el resumen de espacio del repositorio y el espacio único, compartido y recuperable acumulado de cada instantánea, fija instantáneas importantes (`pin`) para protegerlas de la limpieza automática, estima el espacio a liberar antes de la eliminación por lotes y configura la limpieza automática.
+- **Gestión de instantáneas**: Consulta el resumen de espacio del repositorio y el espacio único, compartido y recuperable acumulado de cada instantánea, y estima el espacio liberado antes de eliminar instantáneas.
+- **Limpieza automática**: Admite limpieza automática configurable (reducción activa `POWER` / `GFS` junto con límites de antigüedad, tamaño ocupado y espacio libre), y permite activar la protección de instantáneas (`PIN`) en instantáneas importantes para eximirlas de la limpieza automática.
 - **Vista previa y restauración de chunks**: Previsualiza cómo se veía un chunk en una instantánea anterior y restaura un único chunk de la instantánea seleccionada en el mundo; también puedes restaurar chunks directamente en una partida guardada mediante la CLI sin iniciar el juego, útil para resolver chunks problemáticos o cierres inesperados causados por demasiadas entidades.
 - **Restauración completa rápida**: Al exportar una instantánea como un mundo de Minecraft, si ya existe una partida guardada en la ubicación de destino, se omiten las partes sin cambios para acelerar el proceso de restauración.
 - **Compresión en archivos (Archives)**: Crea archivos completos o archivos diferenciales a nivel de chunk de alta compresión para distribución o almacenamiento, que pueden restaurarse como un mundo de Minecraft o importarse a un repositorio de instantáneas; en servidores, los archivos diferenciales permiten transferir únicamente las partes modificadas del mundo para editar el mapa localmente.
@@ -274,6 +275,81 @@ Un archivo puede restaurarse como un mundo de Minecraft ("7. Restore as world fi
 
 El formato de archivo es independiente de la versión de Minecraft. Puedes usar la CLI o la TUI para comprimir mundos de versiones que el mod no admite.
 
+### Limpieza automática de instantáneas
+
+La limpieza automática admite expiración simple por antigüedad y límites de espacio, así como una reducción activa para mantener las instantáneas densas a corto plazo y espaciadas a largo plazo.
+
+Cada vez que se guarda una nueva instantánea, la limpieza automática se ejecuta en dos fases: primero se aplica la **reducción activa** y, sobre las instantáneas restantes, se aplican los **límites de antigüedad, capacidad y espacio libre** (eliminando primero las más antiguas).
+
+De forma predeterminada, `retention.thinning.mode = "OFF"`, por lo que no se realiza reducción activa. Si deseas reducir la densidad de las instantáneas antiguas y reservar espacio para las recientes, establece el modo en `POWER` o `GFS`:
+
+- **`POWER` (meseta suave + reducción por intervalo mínimo con ley de potencias)**: Mantiene casi todas las instantáneas dentro de la ventana inicial (por defecto `d0 = 2.0` días) y, conforme aumenta su antigüedad, elimina suavemente las instantáneas intermedias más densas según una ley de potencias; además de las `keepRecentSnapshots` instantáneas más recientes y las instantáneas con `PIN`, también conserva la instantánea histórica más antigua como punto de anclaje.
+- **`GFS` (retención multinivel por hora / día / semana / mes, estrategia abuelo-padre-hijo)**: Divide el tiempo en horas naturales, días naturales, semanas naturales (con inicio en lunes) y meses naturales según la zona horaria local del servidor, conservando las últimas N **horas, días, semanas o meses que realmente tengan instantáneas** (**solo la 1 instantánea más reciente por período**). Los períodos de inactividad sin instantáneas se omiten automáticamente sin consumir cuota; cualquier instantánea no seleccionada por ningún nivel y sin protección se elimina.
+
+Ambos modos comparten `keepRecentSnapshots` para proteger las instantáneas recientes por cantidad (por defecto `64`, lo que equivale aproximadamente a las últimas 32 horas de juego con el intervalo en línea predeterminado de 30 minutos); así, aunque pasen varios días sin jugadores conectados, la primera copia al volver no reducirá de inmediato las instantáneas detalladas de la sesión anterior. La instantánea recién creada y todas las instantáneas con protección (`PIN`) activada quedan siempre exentas de la reducción activa.
+
+<details>
+<summary>Haz clic para expandir el ejemplo de configuración de reducción activa y los niveles recomendados</summary>
+
+Ajusta la sección `[retention.thinning]` en `config/foldbackup-server.toml` según tus necesidades:
+
+```toml
+[retention.thinning]
+# OFF (desactivado, solo límites duros) | POWER (meseta suave + ley de potencias) | GFS (retención por hora/día/semana/mes)
+mode = "POWER"
+# Compartido por POWER y GFS: protege las N instantáneas más recientes frente a la reducción activa (0 = solo exime la última recién creada)
+keepRecentSnapshots = 64
+
+[retention.thinning.power]
+# Densidad objetivo en la meseta cercana (copias/día); 0.0 = cálculo automático mediante 1440 / scheduling.intervalMinutes
+r0 = 0.0
+# Días de transición de la meseta (0.01–365.0); por defecto 2.0 días, se conserva casi todo dentro de esta ventana antes de decaer
+d0 = 2.0
+# Exponente de decaimiento a largo plazo (1.05–3.00; recomendado 1.5)
+p = 1.5
+# Brusquedad de transición en el punto de inflexión (1.0–12.0; recomendado 4.0)
+q = 4.0
+# Intervalo máximo permitido para instantáneas antiguas en días (por defecto 30, garantiza al menos 1 al mes; 0 = sin límite)
+maxGapDays = 30
+
+[retention.thinning.gfs]
+# Número de instantáneas a conservar por nivel de período (solo la 1 más reciente por período; 0 = desactivar nivel, no ilimitado)
+hourly = 72
+daily = 14
+weekly = 8
+monthly = 12
+```
+
+- **Notas sobre parámetros de `POWER`**: La curva de densidad ideal es $\rho(d) = r_0 / (1 + (d / d_0)^q)^{p / q}$. Cuando `r0 = 0.0`, sigue automáticamente a `scheduling.intervalMinutes` (por ejemplo, `48/día` con 30 minutos y `72/día` con 20 minutos); `d0` controla directamente los días de retención completa inicial (por defecto `2.0` días); cuanto mayor sea `p`, más rápido se espacian las instantáneas lejanas.
+- **Notas sobre parámetros de `GFS`**: `hourly` / `daily` / `weekly` / `monthly` solo cuentan **períodos en los que realmente se generaron instantáneas**, por lo que los períodos de inactividad sin copias se omiten sin gastar cuota; si un período ya contiene una instantánea de `keepRecentSnapshots` o `PIN`, cuenta dentro de la cuota y no se guarda otra copia duplicada en ese período; poner cualquier valor en `0` desactiva ese nivel, no lo hace ilimitado.
+
+**Niveles recomendados y límite máximo de instantáneas (calculado con `scheduling.intervalMinutes = 30` por defecto):**
+
+> Los límites siguientes asumen **actividad continua 24/7** (48 copias al día) y excluyen instantáneas `PIN`. Como FoldBackup acumula tiempo con jugadores en línea, la mayoría de los mundos no llenarán estos máximos (en `POWER`, jugar unas pocas horas al día suele mantener cerca de la mitad del límite; en `GFS`, al omitir períodos vacíos, las cuotas a largo plazo acaban llenándose con el tiempo). Las instantáneas `PIN` se conservan aparte fuera de la cuota; si se superan `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays`, la fase 2 seguirá eliminando desde la instantánea sin protección más antigua.
+
+**Niveles recomendados para `POWER`:**
+
+| Nivel | `keepRecentSnapshots` | `r0` | `d0` | `p` | `q` | `maxGapDays` | 3 días (72h) | 1 semana (7d) | 1 mes (30d) | 1 año (365d) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alta densidad (1 nivel más) | `96` *(48h)* | `0.0` | `3.0` | `1.25` | `4.0` | `14` | **144** *(todas)* | **249** | **387** | **539** |
+| Equilibrado (por defecto) | `64` *(32h)* | `0.0` | `2.0` | `1.5` | `4.0` | `30` | **124** | **178** *(pico 179)* | **231** *(pico 232)* | **268** *(pico 271)* |
+| Compacto (1 nivel menos) | `24` *(12h)* | `0.0` | `1.0` | `1.65` | `4.0` | `30` | **83** | **98** | **111** | **128** *(pico 129)* |
+
+- *Pico* indica la variación local de ±1–3 instantáneas debida a las transiciones discretas en potencias de dos durante operación continua 24/7.
+
+**Niveles recomendados para `GFS`:**
+
+| Nivel | `keepRecentSnapshots` | `hourly` | `daily` | `weekly` | `monthly` | 3 días (72h) | 1 semana (7d) | 1 mes (30d) | 1 año (365d) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alta densidad (1 nivel más) | `96` *(48h)* | `168` | `30` | `12` | `24` | **120** | **216** | **239** *(238–239)* | **258** *(253–258)* |
+| Equilibrado (por defecto) | `64` *(32h)* | `72` | `14` | `8` | `12` | **104** | **108** | **119** *(116–119)* | **132** *(128–132)* |
+| Compacto (1 nivel menos) | `24` *(12h)* | `24` | `7` | `4` | `12` | **38** | **42** *(41–42)* | **46** *(43–46)* | **56** *(53–56)* |
+
+- El nivel Compacto reduce `keepRecentSnapshots` a `24` (12 horas) para evitar que el valor predeterminado `64` (32 horas) cubra por completo `hourly = 24`; si solo cambias `[retention.thinning.gfs]` a `24 / 7 / 4 / 12` manteniendo `keepRecentSnapshots = 64`, los límites a 3 días / 1 semana / 1 mes / 1 año son **66** *(65–66)* / **70** *(68–70)* / **73** *(70–73)* / **83** *(81–83)*.
+- Los rangos entre paréntesis muestran las diferencias al cruzar distintos límites de semana o mes natural según la fecha de inicio; el límite máximo corresponde al valor superior.
+
+</details>
+
 ## Comandos habituales dentro del juego
 
 | Comando | Propósito |
@@ -342,10 +418,21 @@ El archivo de configuración se encuentra por defecto en `config/foldbackup-serv
 | `scheduling.savePauseStallSeconds` | `300` | Cancelar la copia y restaurar el guardado automático del mundo cuando el análisis del mundo no avance durante este tiempo; 0 desactiva la comprobación |
 | `scheduling.backupOnStart` | `false` | Realizar copia de seguridad al iniciar |
 | `scheduling.backupOnStop` | `false` | Realizar copia de seguridad al detener |
-| `retention.enabled` | `true` | Activar la limpieza automática |
+| `retention.enabled` | `true` | Activar la limpieza automática (incluye reducción activa y límites de antigüedad, tamaño y espacio libre) |
 | `retention.maxSizeGB` | `50` | Tamaño objetivo del repositorio tras la limpieza, en GiB; 0 significa sin límite |
 | `retention.minFreeSpaceGB` | `5` | Espacio libre objetivo en el sistema de archivos, en GiB; 0 desactiva este límite |
 | `retention.maxAgeDays` | `0` | Antigüedad máxima de retención de instantáneas, en días; 0 significa sin límite |
+| `retention.thinning.mode` | `OFF` | Modo de reducción activa; puede ser `OFF` (desactivado, solo límites de antigüedad/tamaño/espacio), `POWER` (reducción por ley de potencias) o `GFS` (retención por hora/día/semana/mes) |
+| `retention.thinning.keepRecentSnapshots` | `64` | Compartido por `POWER` y `GFS`: protege las N instantáneas más recientes frente a la reducción activa; 0 exime solo la última recién creada |
+| `retention.thinning.power.r0` | `0.0` | Modo `POWER`: densidad objetivo en la meseta cercana (copias/día, rango 0.0–1440.0); `0.0` sigue automáticamente a `1440 / scheduling.intervalMinutes` |
+| `retention.thinning.power.d0` | `2.0` | Modo `POWER`: días de transición de la meseta (rango 0.01–365.0); conserva casi todo dentro de esta ventana antes de decaer suavemente |
+| `retention.thinning.power.p` | `1.5` | Modo `POWER`: exponente de decaimiento a largo plazo (rango 1.05–3.00, recomendado 1.25–1.65; mayor valor = más espaciado) |
+| `retention.thinning.power.q` | `4.0` | Modo `POWER`: brusquedad de transición en la meseta (rango 1.0–12.0; mayor valor = transición más abrupta) |
+| `retention.thinning.power.maxGapDays` | `30` | Modo `POWER`: intervalo máximo permitido para instantáneas antiguas en días (rango 0–36500); 0 significa sin límite |
+| `retention.thinning.gfs.hourly` | `72` | Modo `GFS`: divide por horas naturales y conserva la 1 más reciente de cada hora con instantáneas, manteniendo las últimas N; 0 desactiva este nivel |
+| `retention.thinning.gfs.daily` | `14` | Modo `GFS`: divide por días naturales y conserva la 1 más reciente de cada día con instantáneas, manteniendo los últimos N; 0 desactiva este nivel |
+| `retention.thinning.gfs.weekly` | `8` | Modo `GFS`: divide por semanas naturales (desde el lunes) y conserva la 1 más reciente de cada semana con instantáneas, manteniendo las últimas N; 0 desactiva este nivel |
+| `retention.thinning.gfs.monthly` | `12` | Modo `GFS`: divide por meses naturales y conserva la 1 más reciente de cada mes con instantáneas, manteniendo los últimos N; 0 desactiva este nivel |
 | `performance.regionThreads` | `0` | Número de hilos de trabajo; 0 lo selecciona automáticamente |
 | `performance.regionMemoryLimitMB` | `0` | Presupuesto de memoria para tareas en flujo; 0 lo selecciona automáticamente |
 | `logging.progressLogIntervalSeconds` | `3` | Segundos entre mensajes de registro de progreso (1 es el más detallado, 300 el más breve) |
@@ -353,9 +440,9 @@ El archivo de configuración se encuentra por defecto en `config/foldbackup-serv
 | `localization.autoDetectPlayerLanguage` | `true` | Usar el idioma configurado por cada jugador cuando esté soportado |
 
 > [!WARNING]
-> **La limpieza automática puede eliminar todas las instantáneas no fijadas.** Los límites predeterminados solo restringen el tamaño del repositorio (50 GiB) y el espacio libre (5 GiB), por lo que la limpieza automática puede eliminar instantáneas recientes para cumplir esos objetivos.
+> **La limpieza automática puede eliminar todas las instantáneas sin protección.** La reducción activa está desactivada por defecto (`retention.thinning.mode = "OFF"`), restringiendo solo el tamaño del repositorio (50 GiB) y el espacio libre (5 GiB), por lo que la limpieza automática puede eliminar instantáneas recientes para cumplir esos objetivos; incluso con la reducción activa activada, `keepRecentSnapshots` solo protege frente a la reducción activa y la fase 2 seguirá eliminando desde la más antigua si se alcanzan los límites de antigüedad, capacidad o espacio libre.
 >
-> Usa `/foldbackup pin <snapshot-id>` (o la CLI/TUI) para proteger instantáneas importantes, establece los tres límites de limpieza en 0 para desactivar la eliminación automática, o desactiva la limpieza automática con `retention.enabled`.
+> Usa `/foldbackup pin <snapshot-id>` (o la CLI/TUI) para activar la protección de instantáneas (`PIN`) y eximirlas tanto de la reducción activa como de los límites duros; establecer `maxSizeGB`, `minFreeSpaceGB` y `maxAgeDays` en 0 solo desactiva los límites de antigüedad/capacidad/espacio libre; para desactivar por completo toda limpieza automática, establece `retention.enabled` en `false` (o mantén también `retention.thinning.mode = "OFF"`).
 
 `general.excludePatterns` compara rutas relativas al directorio del mundo usando `/` como separador de rutas y sin `/` inicial. Por defecto excluye `**/session.lock`, `**/backups`, `**/.backups`, `**/*.wip` y `**/DistantHorizons.sqlite`. Si un directorio coincide, se excluye todo su subárbol, y una barra final `/` (como `backups/`) coincide solo con directorios. Para las opciones de filtrado al crear instantáneas sin conexión con la CLI / TUI, consulta «Crear una copia de seguridad» más arriba.
 

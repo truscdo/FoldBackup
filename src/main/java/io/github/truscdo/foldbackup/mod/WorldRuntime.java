@@ -189,9 +189,9 @@ public final class WorldRuntime {
         var regionProcessor = new RegionProcessor(store::getIndex,
                 blobs, config.getCompressionLevel(), config.buildBackupFilter(),
                 config.getRegionThreads(), config.getRegionMemoryLimitMB());
-        BackupCoordinator coordinator = new BackupCoordinator(
+        BackupCoordinator coordinator = BackupCoordinator.withDynamicRetention(
                 new BackupContext(worldSavePath, worldName, ""),
-                store, regionProcessor, config.buildRetentionPolicy());
+                store, regionProcessor, config::buildRetentionPolicy);
         publishRepository(store, blobs, coordinator);
     }
 

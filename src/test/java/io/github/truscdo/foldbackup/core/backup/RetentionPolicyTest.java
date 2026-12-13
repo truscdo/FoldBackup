@@ -4,6 +4,7 @@ import io.github.truscdo.foldbackup.core.cleanup.SnapshotCleanupPlanner;
 import io.github.truscdo.foldbackup.core.store.FileEntry;
 import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 import org.junit.jupiter.api.Test;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
@@ -98,5 +99,52 @@ class RetentionPolicyTest {
         assertEquals(List.of(2L, now - 10), unsatisfiedPlan.snapshotEpochs());
         assertFalse(unsatisfiedPlan.snapshotEpochs().contains(1L));
         assertFalse(unsatisfiedPlan.targetSatisfied());
+    }
+
+    @Test void disabledRetentionDisablesActiveThinningToo() {
+        var snapshots = List.of(
+                snapshot("a", 0L, 10, "A"),
+                snapshot("b", 100L, 10, "B"),
+                snapshot("c", 200L, 10, "C"),
+                snapshot("d", 10000L, 10, "D"));
+        var policy = new RetentionPolicy()
+                .setEnabled(false)
+                .setThinningPolicy(new ThinningPolicy()
+                        .setMode(ThinningMode.POWER)
+                        .setKeepRecentSnapshots(1)
+                        .setPowerMaxGapDays(0));
+        assertTrue(policy.plan(snapshots, 40, 100, 10000L, 10000L, ZoneOffset.UTC).deletions().isEmpty());
+        assertFalse(policy.hasActiveRules());
+    }
+
+    @Test void thinningReclaimedBytesCountTowardCapacityBeforePhase2HardLimits() {
+        // S0(anchor, U0=50), S1(middle unique U1=60), S2(middle unique U2=20), S3(recent, U3=30), S4(newest, U4=50)
+        // Total = 210, maxSize = 140 => deficit = 70.
+        // POWER phase 1 evicts S1 and S2 => reclaims 60 + 20 = 80 >= 70 => phase 2 deletes 0 extra snapshots!
+        var s0 = snapshot("S0", 0L, 50, "U0");
+        var s1 = snapshot("S1", 100L, 60, "U1");
+        var s2 = snapshot("S2", 200L, 20, "U2");
+        var s3 = snapshot("S3", 300L, 30, "U3");
+        var s4 = snapshot("S4", 10000L, 50, "U4");
+
+        var policy = new RetentionPolicy()
+                .setMaxSizeBytes(140)
+                .setThinningPolicy(new ThinningPolicy()
+                        .setMode(ThinningMode.POWER)
+                        .setKeepRecentSnapshots(2)
+                        .setPowerMaxGapDays(0));
+        var plan = policy.plan(List.of(s0, s1, s2, s3, s4), 210, 1000, 10000L, 10000L, ZoneOffset.UTC);
+        assertEquals(List.of(100L, 200L), plan.snapshotEpochs());
+        assertEquals(80L, plan.reclaimedBytes());
+        assertTrue(plan.targetSatisfied());
+        assertEquals(Set.of(SnapshotCleanupPlanner.Reason.THINNING), plan.deletions().getFirst().reasons());
+
+        // Tighter limit (maxSize = 90 => deficit = 120): phase 1 frees 80, phase 2 continues from anchor S0 (50) -> total 130 >= 120!
+        var tighterPlan = policy.setMaxSizeBytes(90)
+                .plan(List.of(s0, s1, s2, s3, s4), 210, 1000, 10000L, 10000L, ZoneOffset.UTC);
+        assertEquals(List.of(100L, 200L, 0L), tighterPlan.snapshotEpochs());
+        assertEquals(Set.of(SnapshotCleanupPlanner.Reason.CAPACITY), tighterPlan.deletions().getLast().reasons());
+        assertEquals(130L, tighterPlan.reclaimedBytes());
+        assertTrue(tighterPlan.targetSatisfied());
     }
 }

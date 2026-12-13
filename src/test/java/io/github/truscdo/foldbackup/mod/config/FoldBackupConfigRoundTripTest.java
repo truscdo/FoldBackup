@@ -8,6 +8,7 @@ import com.electronwill.nightconfig.core.io.WritingMode;
 import com.electronwill.nightconfig.toml.TomlFormat;
 import com.electronwill.nightconfig.toml.TomlParser;
 import com.electronwill.nightconfig.toml.TomlWriter;
+import io.github.truscdo.foldbackup.core.backup.ThinningMode;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -66,6 +67,12 @@ class FoldBackupConfigRoundTripTest {
         assertEquals(List.of(), trip.corrections(),
                 () -> "默认配置写盘后读回被判定为不一致（会导致每次加载都重写文件）：\n"
                         + String.join("\n", trip.corrections()) + "\n--- 文件内容 ---\n" + trip.text());
+        assertEquals(64, ((Number) trip.config().get(List.of("retention", "thinning", "keepRecentSnapshots"))).intValue());
+        assertEquals(30, ((Number) trip.config().get(List.of("retention", "thinning", "power", "maxGapDays"))).intValue());
+        assertEquals(72, ((Number) trip.config().get(List.of("retention", "thinning", "gfs", "hourly"))).intValue());
+        assertEquals(14, ((Number) trip.config().get(List.of("retention", "thinning", "gfs", "daily"))).intValue());
+        assertEquals(8, ((Number) trip.config().get(List.of("retention", "thinning", "gfs", "weekly"))).intValue());
+        assertEquals(12, ((Number) trip.config().get(List.of("retention", "thinning", "gfs", "monthly"))).intValue());
         assertTrue(trip.text().contains("Zero-byte files are always skipped before filtering."),
                 "配置注释应准确说明 0 字节文件在过滤前被无条件跳过");
         assertTrue(trip.text().contains("trailing '/' matches directories only"),
@@ -115,6 +122,55 @@ class FoldBackupConfigRoundTripTest {
 
         assertEquals(1, trip.corrections().size(), () -> "应只纠正一次：\n" + trip.corrections());
         assertEquals(22, ((Number) trip.config().get(List.of("general", "compressionLevel"))).intValue());
+    }
+
+    @Test
+    void thinningModeAndNestedSectionsRoundTripWithoutCorrections() throws IOException {
+        CommentedConfig edited = defaults();
+        edited.set(List.of("retention", "thinning", "mode"), "POWER");
+        edited.set(List.of("retention", "thinning", "keepRecentSnapshots"), 24);
+        edited.set(List.of("retention", "thinning", "power", "r0"), 72.0);
+        edited.set(List.of("retention", "thinning", "power", "d0"), 2.5);
+        edited.set(List.of("retention", "thinning", "power", "p"), 1.35);
+        edited.set(List.of("retention", "thinning", "power", "q"), 6.0);
+        edited.set(List.of("retention", "thinning", "power", "maxGapDays"), 365);
+        edited.set(List.of("retention", "thinning", "gfs", "hourly"), 48);
+        edited.set(List.of("retention", "thinning", "gfs", "daily"), 14);
+        edited.set(List.of("retention", "thinning", "gfs", "weekly"), 8);
+        edited.set(List.of("retention", "thinning", "gfs", "monthly"), 12);
+
+        RoundTrip trip = roundTrip(edited, "thinning.toml");
+
+        assertEquals(List.of(), trip.corrections(),
+                () -> "主动抽稀配置项往返后不应触发纠正：\n" + String.join("\n", trip.corrections()));
+        assertEquals(ThinningMode.POWER, trip.config().getEnum(List.of("retention", "thinning", "mode"), ThinningMode.class));
+        assertEquals(24, ((Number) trip.config().get(List.of("retention", "thinning", "keepRecentSnapshots"))).intValue());
+        assertEquals(72.0, ((Number) trip.config().get(List.of("retention", "thinning", "power", "r0"))).doubleValue(), 1e-9);
+        assertEquals(2.5, ((Number) trip.config().get(List.of("retention", "thinning", "power", "d0"))).doubleValue(), 1e-9);
+        assertEquals(1.35, ((Number) trip.config().get(List.of("retention", "thinning", "power", "p"))).doubleValue(), 1e-9);
+        assertEquals(6.0, ((Number) trip.config().get(List.of("retention", "thinning", "power", "q"))).doubleValue(), 1e-9);
+        assertEquals(365, ((Number) trip.config().get(List.of("retention", "thinning", "power", "maxGapDays"))).intValue());
+        assertEquals(48, ((Number) trip.config().get(List.of("retention", "thinning", "gfs", "hourly"))).intValue());
+        assertEquals(14, ((Number) trip.config().get(List.of("retention", "thinning", "gfs", "daily"))).intValue());
+        assertEquals(8, ((Number) trip.config().get(List.of("retention", "thinning", "gfs", "weekly"))).intValue());
+        assertEquals(12, ((Number) trip.config().get(List.of("retention", "thinning", "gfs", "monthly"))).intValue());
+    }
+
+    @Test
+    void invalidThinningValuesAreCorrected() throws IOException {
+        CommentedConfig edited = defaults();
+        edited.set(List.of("retention", "thinning", "mode"), "INVALID_MODE");
+        edited.set(List.of("retention", "thinning", "power", "d0"), 0.0);
+        edited.set(List.of("retention", "thinning", "power", "p"), 0.5);
+        edited.set(List.of("retention", "thinning", "power", "q"), 20.0);
+
+        RoundTrip trip = roundTrip(edited, "thinning-invalid.toml");
+
+        assertEquals(4, trip.corrections().size(), () -> "应纠正无效枚举与越界幂律参数：\n" + trip.corrections());
+        assertEquals(ThinningMode.OFF, trip.config().getEnum(List.of("retention", "thinning", "mode"), ThinningMode.class));
+        assertEquals(0.01, ((Number) trip.config().get(List.of("retention", "thinning", "power", "d0"))).doubleValue(), 1e-9);
+        assertEquals(1.05, ((Number) trip.config().get(List.of("retention", "thinning", "power", "p"))).doubleValue(), 1e-9);
+        assertEquals(12.0, ((Number) trip.config().get(List.of("retention", "thinning", "power", "q"))).doubleValue(), 1e-9);
     }
 
     // ──────────────────────────────────────────────

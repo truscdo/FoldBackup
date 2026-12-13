@@ -28,7 +28,8 @@ The same JAR can be installed as a NeoForge mod or run as a standalone tool. It 
 - **Online backups**: Schedule backups based on player online time, trigger them manually, or optionally back up the world when the server starts or stops.
 - **Offline backups**: Back up worlds using the TUI or CLI without starting the game.
 - **Content deduplication**: Unchanged content takes no additional space in a new snapshot, and it handles deduplication misses caused by Minecraft chunk sector reordering, chunk migration between `.mca` and `.mcc`, `.mca` chunk header timestamp changes, and similar changes.
-- **Snapshot management**: Inspect repository space summaries and each snapshot's unique, shared, and cumulative reclaimable space, pin important snapshots to protect them from automatic cleanup, estimate space reclaimed before batch deletion, and configure automatic cleanup.
+- **Snapshot management**: Inspect repository space summaries and each snapshot's unique, shared, and cumulative reclaimable space, and estimate space reclaimed before deleting snapshots.
+- **Automatic cleanup**: Supports configurable automatic cleanup (`POWER` / `GFS` active thinning plus snapshot age, repository size, and free-space limits), and lets you enable snapshot protection (`PIN`) on important snapshots to exempt them from cleanup.
 - **Chunk previews and rollback**: Preview how a chunk looked in an earlier snapshot and restore a single chunk from a selected snapshot into the world; roll back chunks directly in a save using the CLI without starting the game, helping resolve problematic chunks or crashes caused by too many entities.
 - **Fast full rollback**: When exporting a snapshot as a Minecraft world, if a world save already exists at the target location, unchanged parts are skipped to speed up the rollback process.
 - **Archive compression**: Create high-compression full or chunk-level differential archives for distribution or storage, and restore them as a Minecraft world or import them into a snapshot repository; for servers, differential archives let you transfer only the changed parts of the world so you can edit the map locally.
@@ -276,6 +277,81 @@ An archive can be restored as a Minecraft world ("7. Restore as world files" in 
 
 The archive format is independent of the Minecraft version. You can use the CLI or TUI to compress worlds from versions that the mod does not support.
 
+### Automatic Snapshot Cleanup
+
+Automatic cleanup supports simple snapshot expiration and space limits, as well as active thinning to keep snapshots dense in the near term and sparse in the long term.
+
+Each time a new snapshot is committed, automatic cleanup runs in two phases: **active thinning** runs first, followed by **age, capacity, and free-space limits** on the remaining snapshots (evicting oldest first).
+
+By default, `retention.thinning.mode = "OFF"`, which disables active thinning. If you want to reduce the density of older snapshots and reserve space for recent ones, set the mode to `POWER` or `GFS`:
+
+- **`POWER` (Smooth plateau + power-law min-gap thinning)**: Preserves snapshots nearly intact inside the near-term plateau window (default `d0 = 2.0` days), then smoothly thins the most crowded intermediate snapshots according to a power law as snapshots age; in addition to the newest `keepRecentSnapshots` snapshots and `PIN` snapshots, the oldest historical anchor snapshot is also preserved.
+- **`GFS` (Hourly / daily / weekly / monthly multi-tier retention, i.e., Grandfather-Father-Son)**: Divides time into natural hours, days, weeks (Monday-start), and months in the server's local timezone, keeping the newest N **hours, days, weeks, or months that actually have snapshots** (**only the latest 1 snapshot per period**). Idle offline periods with no snapshots are skipped automatically without consuming quota; any snapshot not selected by any tier and not protected is cleaned up.
+
+Both modes share `keepRecentSnapshots` to protect recent snapshots by count (default `64`, corresponding to roughly the last 32 hours of gameplay at the default 30-minute online backup interval), so even if no one logs in for several days, creating a new backup on return will not immediately thin the fine-grained snapshots from the previous session. The newly committed snapshot and all snapshots with snapshot protection (`PIN`) enabled are always exempt from active thinning.
+
+<details>
+<summary>Click to expand active thinning configuration example and recommended tiers</summary>
+
+Adjust the `[retention.thinning]` section in `config/foldbackup-server.toml` as needed:
+
+```toml
+[retention.thinning]
+# OFF (disabled, hard-limit fallback only) | POWER (smooth plateau + power-law min-gap) | GFS (hourly/daily/weekly/monthly retention)
+mode = "POWER"
+# Shared by POWER and GFS: protect the newest N snapshots from active thinning (0 = exempt only the newly committed latest snapshot)
+keepRecentSnapshots = 64
+
+[retention.thinning.power]
+# Near-term plateau target density (snapshots/day); 0.0 = automatically computed as 1440 / scheduling.intervalMinutes
+r0 = 0.0
+# Plateau knee age in days (0.01–365.0); default 2.0 days, kept nearly intact inside this window before smooth power-law decay
+d0 = 2.0
+# Far-term power-law decay exponent (1.05–3.00; recommended 1.5)
+p = 1.5
+# Knee transition sharpness (1.0–12.0; recommended 4.0)
+q = 4.0
+# Maximum allowed gap cap for old snapshots in days (default 30, ensuring at least 1 per month; 0 = uncapped)
+maxGapDays = 30
+
+[retention.thinning.gfs]
+# Number of snapshots to retain per period tier (keeps only the latest 1 per period; 0 = disable that tier, not unlimited)
+hourly = 72
+daily = 14
+weekly = 8
+monthly = 12
+```
+
+- **`POWER` parameter notes**: The ideal density curve is `ρ(d) = r0 / (1 + (d / d0)^q)^(p / q)`. When `r0 = 0.0`, it automatically follows `scheduling.intervalMinutes` (for example, `48/day` at 30 minutes, `72/day` at 20 minutes); `d0` directly controls the near-term full-retention window in days (default `2.0` days); a larger `p` makes older snapshots sparser faster.
+- **`GFS` parameter notes**: `hourly` / `daily` / `weekly` / `monthly` count only **periods that actually produced snapshots**, so offline idle periods with no snapshots are skipped automatically without using quota; if a period already contains a `keepRecentSnapshots` or `PIN` snapshot, it counts toward the quota without keeping another duplicate in that period; setting any tier to `0` disables that tier rather than making it unlimited.
+
+**Recommended tiers and snapshot count upper bounds (measured at the default `scheduling.intervalMinutes = 30`):**
+
+> The upper bounds below assume **24/7 continuous online activity** (48 backups per day) and exclude `PIN` snapshots. Because FoldBackup accumulates player online time, most worlds will not reach these ceilings (`POWER` often holds around half the ceiling when players are online a few hours a day; `GFS` skips idle periods, so long-term quotas still fill up over time). `PIN` snapshots are kept additionally outside the thinning quota; if `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` limits are exceeded, Phase 2 still continues evicting from the oldest unprotected snapshots.
+
+**`POWER` recommended tiers:**
+
+| Tier | `keepRecentSnapshots` | `r0` | `d0` | `p` | `q` | `maxGapDays` | 3 Days (72h) | 1 Week (7d) | 1 Month (30d) | 1 Year (365d) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| High-Density (1 tier up) | `96` *(48h)* | `0.0` | `3.0` | `1.25` | `4.0` | `14` | **144** *(all kept)* | **249** | **387** | **539** |
+| Balanced (current default) | `64` *(32h)* | `0.0` | `2.0` | `1.5` | `4.0` | `30` | **124** | **178** *(peak 179)* | **231** *(peak 232)* | **268** *(peak 271)* |
+| Compact (1 tier down) | `24` *(12h)* | `0.0` | `1.0` | `1.65` | `4.0` | `30` | **83** | **98** | **111** | **128** *(peak 129)* |
+
+- *Peak* refers to the ±1–3 snapshot local sawtooth ceiling caused by discrete power-of-two spacing transitions during continuous 24/7 operation.
+
+**`GFS` recommended tiers:**
+
+| Tier | `keepRecentSnapshots` | `hourly` | `daily` | `weekly` | `monthly` | 3 Days (72h) | 1 Week (7d) | 1 Month (30d) | 1 Year (365d) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| High-Density (1 tier up) | `96` *(48h)* | `168` | `30` | `12` | `24` | **120** | **216** | **239** *(238–239)* | **258** *(253–258)* |
+| Balanced (current default) | `64` *(32h)* | `72` | `14` | `8` | `12` | **104** | **108** | **119** *(116–119)* | **132** *(128–132)* |
+| Compact (1 tier down) | `24` *(12h)* | `24` | `7` | `4` | `12` | **38** | **42** *(41–42)* | **46** *(43–46)* | **56** *(53–56)* |
+
+- The Compact tier lowers `keepRecentSnapshots` to `24` (12 hours) so the default `64` (32 hours) does not completely shadow `hourly = 24`; if you only change `[retention.thinning.gfs]` to `24 / 7 / 4 / 12` while keeping `keepRecentSnapshots = 64`, the 3-day / 1-week / 1-month / 1-year upper bounds are **66** *(65–66)* / **70** *(68–70)* / **73** *(70–73)* / **83** *(81–83)*.
+- Ranges in parentheses reflect alignment differences when the start time crosses different calendar week or month boundaries; the upper bound is the maximum.
+
+</details>
+
 ---
 
 ## Common In-Game Commands
@@ -348,19 +424,30 @@ The configuration file is located at `config/foldbackup-server.toml` in the work
 | `scheduling.savePauseStallSeconds` | `300` | Abort the backup and restore world auto-saving when the world scan makes no progress for this long; 0 disables the check |
 | `scheduling.backupOnStart` | `false` | Back up on startup |
 | `scheduling.backupOnStop` | `false` | Back up on shutdown |
-| `retention.enabled` | `true` | Enable automatic cleanup |
+| `retention.enabled` | `true` | Enable automatic cleanup (including active thinning and age, size, and free-space limits) |
 | `retention.maxSizeGB` | `50` | Target repository size after cleanup, in GiB; 0 means unlimited |
 | `retention.minFreeSpaceGB` | `5` | Target free space on the file system, in GiB; 0 disables this limit |
 | `retention.maxAgeDays` | `0` | Maximum snapshot retention age, in days; 0 means unlimited |
+| `retention.thinning.mode` | `OFF` | Active thinning mode; one of `OFF` (disabled, age/size/free-space limits only), `POWER` (power-law min-gap thinning), `GFS` (hourly/daily/weekly/monthly retention) |
+| `retention.thinning.keepRecentSnapshots` | `64` | Shared by `POWER` and `GFS`: protect the newest N snapshots from active thinning; 0 exempts only the newly committed latest snapshot |
+| `retention.thinning.power.r0` | `0.0` | `POWER` mode: near-term plateau target density (snapshots/day, range 0.0–1440.0); `0.0` automatically follows `1440 / scheduling.intervalMinutes` |
+| `retention.thinning.power.d0` | `2.0` | `POWER` mode: plateau knee age in days (range 0.01–365.0); kept nearly intact inside this window before smooth power-law decay |
+| `retention.thinning.power.p` | `1.5` | `POWER` mode: far-term power-law decay exponent (range 1.05–3.00, recommended 1.25–1.65; larger values make older snapshots sparser) |
+| `retention.thinning.power.q` | `4.0` | `POWER` mode: knee transition sharpness (range 1.0–12.0; larger values make the plateau boundary closer to a hard cutoff) |
+| `retention.thinning.power.maxGapDays` | `30` | `POWER` mode: maximum allowed gap for old snapshots in days (range 0–36500); 0 means uncapped |
+| `retention.thinning.gfs.hourly` | `72` | `GFS` mode: divide by natural hours and keep the latest 1 snapshot for each hour with snapshots, retaining the newest N; 0 disables this tier |
+| `retention.thinning.gfs.daily` | `14` | `GFS` mode: divide by natural days and keep the latest 1 snapshot for each day with snapshots, retaining the newest N; 0 disables this tier |
+| `retention.thinning.gfs.weekly` | `8` | `GFS` mode: divide by natural weeks (Monday-start) and keep the latest 1 snapshot for each week with snapshots, retaining the newest N; 0 disables this tier |
+| `retention.thinning.gfs.monthly` | `12` | `GFS` mode: divide by natural months and keep the latest 1 snapshot for each month with snapshots, retaining the newest N; 0 disables this tier |
 | `performance.regionThreads` | `0` | Number of worker threads; 0 selects automatically |
 | `performance.regionMemoryLimitMB` | `0` | Memory budget for streaming tasks; 0 selects automatically |
 | `logging.progressLogIntervalSeconds` | `3` | Seconds between progress log messages (1 is most verbose, 300 is least) |
 | `localization.defaultLanguage` | `en_us` | Language used when player language detection is disabled or the reported language is unsupported; one of `zh_cn`, `en_us`, `es_es`, `pt_br`, `ru_ru` |
 | `localization.autoDetectPlayerLanguage` | `true` | Use each player's reported language when it is supported |
 
-> **Warning**: **Automatic cleanup may delete all unpinned snapshots.** The default limits bound only repository size (50 GiB) and free space (5 GiB), so automatic cleanup can delete recent snapshots to satisfy those targets.
+> **Warning**: **Automatic cleanup may delete all unpinned snapshots.** Active thinning is off by default (`retention.thinning.mode = "OFF"`), leaving only repository size (50 GiB) and free space (5 GiB) bounds, so automatic cleanup can delete recent snapshots to satisfy those targets; even with active thinning enabled, `keepRecentSnapshots` only shields snapshots from active thinning and Phase 2 still evicts oldest first when age, capacity, or free-space limits trigger.
 >
-> Pin important snapshots with `/foldbackup pin <snapshot-id>` (or via CLI/TUI) to protect them, set all three cleanup limits to 0 to disable automatic deletion, or turn off automatic cleanup with `retention.enabled`.
+> Pin important snapshots with `/foldbackup pin <snapshot-id>` (or via CLI/TUI) to enable snapshot protection and exempt them from both active thinning and hard-limit cleanup; setting `maxSizeGB`, `minFreeSpaceGB`, and `maxAgeDays` to 0 disables only the age/capacity/free-space limits—to disable all automatic cleanup completely, set `retention.enabled` to `false` (or also keep `retention.thinning.mode = "OFF"`).
 
 `general.excludePatterns` matches paths relative to the world directory, using `/` as the path separator without a leading `/`. By default, it excludes `**/session.lock`, `**/backups`, `**/.backups`, `**/*.wip`, and `**/DistantHorizons.sqlite`. If a directory matches, its entire subtree is excluded, and a trailing `/` (such as `backups/`) matches directories only. For filtering options when creating offline snapshots via the CLI / TUI, see "Create a Backup" above.
 

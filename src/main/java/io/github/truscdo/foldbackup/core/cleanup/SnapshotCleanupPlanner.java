@@ -1,13 +1,15 @@
 package io.github.truscdo.foldbackup.core.cleanup;
 
+import io.github.truscdo.foldbackup.core.backup.ThinningPolicy;
 import io.github.truscdo.foldbackup.core.store.MetadataIndex;
 import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 import io.github.truscdo.foldbackup.core.store.SnapshotReclamationEstimator;
 
+import java.time.ZoneId;
 import java.util.*;
 
 /**
- * 按最旧优先计算连续删除快照的收益，不修改索引或文件。
+ * 两阶段快照自动清理规划器（阶段 1 主动抽稀 + 阶段 2 最旧优先硬边界限制），不修改索引或文件。
  * 调用者须在同一个仓库写会话中取得输入、规划并提交删除。
  * 若与新快照一起提交，snapshots 必须包含新快照（含其复用的 blob）。
  */
@@ -15,7 +17,7 @@ public final class SnapshotCleanupPlanner {
     private SnapshotCleanupPlanner() {}
 
     /** 一步的收益依赖之前的删除；不是该快照独立删除时的收益。 */
-    public enum Reason { AGE, CAPACITY, FREE_SPACE }
+    public enum Reason { THINNING, AGE, CAPACITY, FREE_SPACE }
 
     public record Deletion(long epochSeconds, String snapshotId, Set<Reason> reasons, long reclaimedBytes,
                            long cumulativeReclaimedBytes) {
@@ -48,22 +50,75 @@ public final class SnapshotCleanupPlanner {
     public static Plan plan(MetadataIndex index, long currentBytes,
                             long capacityDeficit, long freeSpaceDeficit,
                             long nowSeconds, long maxAgeDays) {
+        return plan(index, currentBytes, capacityDeficit, freeSpaceDeficit, nowSeconds, maxAgeDays,
+                null, null, ZoneId.systemDefault());
+    }
+
+    /** 基于冻结热核索引规划两阶段清理（阶段 1 主动抽稀 + 阶段 2 硬边界兜底）。 */
+    public static Plan plan(MetadataIndex index, long currentBytes,
+                            long capacityDeficit, long freeSpaceDeficit,
+                            long nowSeconds, long maxAgeDays,
+                            ThinningPolicy thinningPolicy, Long protectedNewEpoch, ZoneId zoneId) {
+        validateLimits(currentBytes, capacityDeficit, freeSpaceDeficit, maxAgeDays);
+        ZoneId effectiveZone = zoneId == null ? ZoneId.systemDefault() : zoneId;
+        List<Long> phase1Epochs = (thinningPolicy != null && thinningPolicy.isActive())
+                ? SnapshotThinningPlanner.selectEvictions(index, thinningPolicy, protectedNewEpoch, effectiveZone)
+                : List.of();
+        SnapshotReclamationEstimator.TwoStageDeletionChain chain =
+                SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(index, phase1Epochs);
+        return buildPlan(chain, currentBytes, capacityDeficit, freeSpaceDeficit, nowSeconds, maxAgeDays);
+    }
+
+    /** 时间为 epoch 秒；0 天关闭年龄规则，空间缺口取最大值而非相加。 */
+    public static Plan plan(List<SnapshotManifest> snapshots, long currentBytes,
+                            long capacityDeficit, long freeSpaceDeficit,
+                            long nowSeconds, long maxAgeDays) {
+        return plan(snapshots, currentBytes, capacityDeficit, freeSpaceDeficit, nowSeconds, maxAgeDays,
+                null, null, ZoneId.systemDefault());
+    }
+
+    /** 基于快照清单规划两阶段清理（阶段 1 主动抽稀 + 阶段 2 硬边界兜底）。 */
+    public static Plan plan(List<SnapshotManifest> snapshots, long currentBytes,
+                            long capacityDeficit, long freeSpaceDeficit,
+                            long nowSeconds, long maxAgeDays,
+                            ThinningPolicy thinningPolicy, Long protectedNewEpoch, ZoneId zoneId) {
+        validateLimits(currentBytes, capacityDeficit, freeSpaceDeficit, maxAgeDays);
+        ZoneId effectiveZone = zoneId == null ? ZoneId.systemDefault() : zoneId;
+        List<Long> phase1Epochs = (thinningPolicy != null && thinningPolicy.isActive())
+                ? SnapshotThinningPlanner.selectEvictionsFromManifests(
+                        snapshots, thinningPolicy, protectedNewEpoch, effectiveZone)
+                : List.of();
+        SnapshotReclamationEstimator.TwoStageDeletionChain chain =
+                SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(snapshots, phase1Epochs);
+        return buildPlan(chain, currentBytes, capacityDeficit, freeSpaceDeficit, nowSeconds, maxAgeDays);
+    }
+
+    private static void validateLimits(long currentBytes, long capacityDeficit,
+                                       long freeSpaceDeficit, long maxAgeDays) {
         if (capacityDeficit < 0 || freeSpaceDeficit < 0 || maxAgeDays < 0)
             throw new IllegalArgumentException("Limits must be nonnegative");
         if (currentBytes < 0)
             throw new IllegalArgumentException("Byte counts must be nonnegative");
+    }
+
+    private static Plan buildPlan(SnapshotReclamationEstimator.TwoStageDeletionChain chain,
+                                  long currentBytes, long capacityDeficit,
+                                  long freeSpaceDeficit, long nowSeconds, long maxAgeDays) {
         long cutoff = maxAgeDays == 0 ? Long.MIN_VALUE
                 : Math.subtractExact(nowSeconds, Math.multiplyExact(maxAgeDays, 86400L));
         long requiredReclaimedBytes = Math.max(capacityDeficit, freeSpaceDeficit);
 
-        var analysis = SnapshotReclamationEstimator.analyze(index, 0L);
-        long referencedBytes = analysis.summary().deduplicatedBlobBytes();
-        if (referencedBytes > currentBytes)
+        if (chain.deduplicatedBlobBytes() > currentBytes)
             throw new IllegalArgumentException("Referenced blobs exceed current repository size");
 
         List<Deletion> deletions = new ArrayList<>();
-        long reclaimed = 0;
-        for (SnapshotReclamationEstimator.DeletionEstimate estimate : analysis.deletionChain()) {
+        long reclaimed = 0L;
+        for (SnapshotReclamationEstimator.DeletionEstimate estimate : chain.phase1Chain()) {
+            deletions.add(new Deletion(estimate.epochSeconds(), estimate.snapshotId(),
+                    Set.of(Reason.THINNING), estimate.reclaimedBytes(), estimate.cumulativeReclaimedBytes()));
+            reclaimed = estimate.cumulativeReclaimedBytes();
+        }
+        for (SnapshotReclamationEstimator.DeletionEstimate estimate : chain.phase2Chain()) {
             boolean expired = maxAgeDays > 0 && estimate.epochSeconds() < cutoff;
             if (!expired && reclaimed >= requiredReclaimedBytes) break;
             Set<Reason> reasons = EnumSet.noneOf(Reason.class);
@@ -77,48 +132,4 @@ public final class SnapshotCleanupPlanner {
         return new Plan(deletions, reclaimed, currentBytes - reclaimed,
                 reclaimed >= requiredReclaimedBytes);
     }
-
-    /** 时间为 epoch 秒；0 天关闭年龄规则，空间缺口取最大值而非相加。 */
-    public static Plan plan(List<SnapshotManifest> snapshots, long currentBytes,
-                            long capacityDeficit, long freeSpaceDeficit,
-                            long nowSeconds, long maxAgeDays) {
-        if (capacityDeficit < 0 || freeSpaceDeficit < 0 || maxAgeDays < 0)
-            throw new IllegalArgumentException("Limits must be nonnegative");
-        long cutoff = maxAgeDays == 0 ? Long.MIN_VALUE
-                : Math.subtractExact(nowSeconds, Math.multiplyExact(maxAgeDays, 86400L));
-        long requiredReclaimedBytes = Math.max(capacityDeficit, freeSpaceDeficit);
-
-        if (currentBytes < 0)
-            throw new IllegalArgumentException("Byte counts must be nonnegative");
-        List<SnapshotReclamationEstimator.DeletionEstimate> chain =
-                SnapshotReclamationEstimator.evaluateDeletionChain(snapshots);
-        long referencedBytes = 0;
-        for (long size : SnapshotReclamationEstimator.collectBlobSizes(snapshots).values()) {
-            referencedBytes = Math.addExact(referencedBytes, size);
-        }
-        if (referencedBytes > currentBytes)
-            throw new IllegalArgumentException("Referenced blobs exceed current repository size");
-        Map<Long, SnapshotManifest> snapshotsByEpoch = new HashMap<>();
-        for (SnapshotManifest snapshot : snapshots)
-            snapshotsByEpoch.put(snapshot.getEpochSeconds(), snapshot);
-
-        List<Deletion> deletions = new ArrayList<>();
-        long reclaimed = 0;
-        for (SnapshotReclamationEstimator.DeletionEstimate estimate : chain) {
-            SnapshotManifest snapshot = snapshotsByEpoch.get(estimate.epochSeconds());
-            boolean expired = maxAgeDays > 0 && snapshot.getEpochSeconds() < cutoff;
-            if (!expired && reclaimed >= requiredReclaimedBytes) break;
-            Set<Reason> reasons = EnumSet.noneOf(Reason.class);
-            if (expired) reasons.add(Reason.AGE);
-            if (reclaimed < capacityDeficit) reasons.add(Reason.CAPACITY);
-            if (reclaimed < freeSpaceDeficit) reasons.add(Reason.FREE_SPACE);
-            deletions.add(new Deletion(estimate.epochSeconds(), estimate.snapshotId(), reasons,
-                    estimate.reclaimedBytes(),
-                    estimate.cumulativeReclaimedBytes()));
-            reclaimed = estimate.cumulativeReclaimedBytes();
-        }
-        return new Plan(deletions, reclaimed, currentBytes - reclaimed,
-                reclaimed >= requiredReclaimedBytes);
-    }
-
 }

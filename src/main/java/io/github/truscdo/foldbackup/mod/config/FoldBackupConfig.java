@@ -2,6 +2,8 @@ package io.github.truscdo.foldbackup.mod.config;
 
 import io.github.truscdo.foldbackup.core.backup.BackupFilter;
 import io.github.truscdo.foldbackup.core.backup.RetentionPolicy;
+import io.github.truscdo.foldbackup.core.backup.ThinningMode;
+import io.github.truscdo.foldbackup.core.backup.ThinningPolicy;
 import io.github.truscdo.foldbackup.mod.i18n.FoldBackupLanguages;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.neoforge.common.ModConfigSpec;
@@ -41,6 +43,17 @@ public class FoldBackupConfig {
         private final ModConfigSpec.IntValue maxSizeGB;
         private final ModConfigSpec.IntValue minFreeSpaceGB;
         private final ModConfigSpec.IntValue maxAgeDays;
+        private final ModConfigSpec.EnumValue<ThinningMode> thinningMode;
+        private final ModConfigSpec.IntValue keepRecentSnapshots;
+        private final ModConfigSpec.DoubleValue powerR0;
+        private final ModConfigSpec.DoubleValue powerD0;
+        private final ModConfigSpec.DoubleValue powerP;
+        private final ModConfigSpec.DoubleValue powerQ;
+        private final ModConfigSpec.IntValue powerMaxGapDays;
+        private final ModConfigSpec.IntValue gfsHourly;
+        private final ModConfigSpec.IntValue gfsDaily;
+        private final ModConfigSpec.IntValue gfsWeekly;
+        private final ModConfigSpec.IntValue gfsMonthly;
 
         // --- Localization ---
         private final ModConfigSpec.ConfigValue<String> defaultLanguage;
@@ -140,7 +153,8 @@ public class FoldBackupConfig {
                 // Retention
                 builder.comment("Retention policy for automatic snapshot cleanup").push("retention");
                 retentionEnabled = builder
-                                .comment("Enable automatic cleanup. May delete all history, including manual backups.")
+                                .comment("Enable automatic cleanup (including active thinning and hard limits). "
+                                                + "May delete all history, including manual backups.")
                                 .define("enabled", true);
                 maxSizeGB = builder
                                 .comment("Repository capacity after cleanup, in GiB (1 GiB = 1024^3 bytes; 0 = unlimited)")
@@ -151,8 +165,57 @@ public class FoldBackupConfig {
                                 .defineInRange("minFreeSpaceGB", 5, 0, 10000);
                 maxAgeDays = builder
                                 .comment("Maximum age in days of 86400 seconds (0 = unlimited). "
-                                                + "Capacity limits may delete younger snapshots. All limits zero disables automatic deletion.")
+                                                + "Capacity limits may delete younger snapshots. All hard limits zero disables age/capacity fallback deletion.")
                                 .defineInRange("maxAgeDays", 0, 0, 36500);
+
+                builder.comment("Active snapshot thinning executed on every snapshot commit").push("thinning");
+                thinningMode = builder
+                                .comment("Active thinning mode: OFF (hard-limit fallback only), "
+                                                + "POWER (smooth-plateau power-law min-gap eviction), or GFS (fixed-period bucketing)")
+                                .defineEnum("mode", ThinningMode.OFF);
+                keepRecentSnapshots = builder
+                                .comment("Shared by POWER and GFS: protect the newest N snapshots from Phase 1 active thinning "
+                                                + "(0 = only exempt the newly committed latest snapshot)")
+                                .defineInRange("keepRecentSnapshots", ThinningPolicy.DEFAULT_KEEP_RECENT_SNAPSHOTS, 0, 100000);
+
+                builder.comment("Smooth-plateau power-law min-gap eviction settings (used when thinning.mode = POWER)")
+                                .push("power");
+                powerR0 = builder
+                                .comment("Near-term plateau target density in snapshots/day (0.0 = auto: 1440 / scheduling.intervalMinutes)")
+                                .defineInRange("r0", ThinningPolicy.DEFAULT_POWER_R0, 0.0, ThinningPolicy.MAX_POWER_R0);
+                powerD0 = builder
+                                .comment("Plateau knee age in days (0.01-365.0; keeps snapshots near-intact within ~d0 days before decaying)")
+                                .defineInRange("d0", ThinningPolicy.DEFAULT_POWER_D0,
+                                                ThinningPolicy.MIN_POWER_D0, ThinningPolicy.MAX_POWER_D0);
+                powerP = builder
+                                .comment("Far-term power-law decay exponent p (1.05-3.00; recommended 1.25/1.35/1.5/1.65)")
+                                .defineInRange("p", ThinningPolicy.DEFAULT_POWER_P,
+                                                ThinningPolicy.MIN_POWER_P, ThinningPolicy.MAX_POWER_P);
+                powerQ = builder
+                                .comment("Knee transition sharpness q (1.0-12.0; recommended 2.0/3.0/4.0/6.0)")
+                                .defineInRange("q", ThinningPolicy.DEFAULT_POWER_Q,
+                                                ThinningPolicy.MIN_POWER_Q, ThinningPolicy.MAX_POWER_Q);
+                powerMaxGapDays = builder
+                                .comment("Maximum allowed gap cap for old snapshots in days (0 = uncapped)")
+                                .defineInRange("maxGapDays", (int) ThinningPolicy.DEFAULT_POWER_MAX_GAP_DAYS, 0, 36500);
+                builder.pop();
+
+                builder.comment("Fixed-period bucketing settings (used when thinning.mode = GFS)").push("gfs");
+                gfsHourly = builder
+                                .comment("Number of non-empty natural-hour buckets to retain (0 = disable tier)")
+                                .defineInRange("hourly", ThinningPolicy.DEFAULT_GFS_HOURLY, 0, 10000);
+                gfsDaily = builder
+                                .comment("Number of non-empty natural-day buckets to retain (0 = disable tier)")
+                                .defineInRange("daily", ThinningPolicy.DEFAULT_GFS_DAILY, 0, 10000);
+                gfsWeekly = builder
+                                .comment("Number of non-empty natural-week (Monday-start) buckets to retain (0 = disable tier)")
+                                .defineInRange("weekly", ThinningPolicy.DEFAULT_GFS_WEEKLY, 0, 10000);
+                gfsMonthly = builder
+                                .comment("Number of non-empty natural-month buckets to retain (0 = disable tier)")
+                                .defineInRange("monthly", ThinningPolicy.DEFAULT_GFS_MONTHLY, 0, 10000);
+                builder.pop();
+
+                builder.pop();
                 builder.pop();
 
                 // Localization
@@ -244,6 +307,50 @@ public class FoldBackupConfig {
                 return maxAgeDays.get();
         }
 
+        public ThinningMode getThinningMode() {
+                return thinningMode.get();
+        }
+
+        public int getKeepRecentSnapshots() {
+                return keepRecentSnapshots.get();
+        }
+
+        public double getPowerR0() {
+                return powerR0.get();
+        }
+
+        public double getPowerD0() {
+                return powerD0.get();
+        }
+
+        public double getPowerP() {
+                return powerP.get();
+        }
+
+        public double getPowerQ() {
+                return powerQ.get();
+        }
+
+        public int getPowerMaxGapDays() {
+                return powerMaxGapDays.get();
+        }
+
+        public int getGfsHourly() {
+                return gfsHourly.get();
+        }
+
+        public int getGfsDaily() {
+                return gfsDaily.get();
+        }
+
+        public int getGfsWeekly() {
+                return gfsWeekly.get();
+        }
+
+        public int getGfsMonthly() {
+                return gfsMonthly.get();
+        }
+
         public String getDefaultLanguage() {
                 String language = FoldBackupLanguages.normalizeSupportedLanguage(defaultLanguage.get());
                 return language == null ? "en_us" : language;
@@ -258,13 +365,40 @@ public class FoldBackupConfig {
         }
 
         /**
+         * 从当前配置值构建阶段 1 主动抽稀策略。
+         */
+        public ThinningPolicy buildThinningPolicy() {
+                int effectiveInterval = Math.clamp(getIntervalMinutes(),
+                                ThinningPolicy.MIN_POWER_AUTO_INTERVAL_MINUTES,
+                                ThinningPolicy.MAX_POWER_AUTO_INTERVAL_MINUTES);
+                return new ThinningPolicy()
+                                .setMode(getThinningMode())
+                                .setKeepRecentSnapshots(getKeepRecentSnapshots())
+                                .setPowerAutoIntervalMinutes(effectiveInterval)
+                                .setPowerR0(clampAutoOrPositiveFloor(getPowerR0(), ThinningPolicy.MIN_POWER_R0))
+                                .setPowerD0(getPowerD0())
+                                .setPowerP(getPowerP())
+                                .setPowerQ(getPowerQ())
+                                .setPowerMaxGapDays(getPowerMaxGapDays())
+                                .setGfsHourly(getGfsHourly())
+                                .setGfsDaily(getGfsDaily())
+                                .setGfsWeekly(getGfsWeekly())
+                                .setGfsMonthly(getGfsMonthly());
+        }
+
+        private static double clampAutoOrPositiveFloor(double value, double minPositive) {
+                return value > 0.0 && value < minPositive ? minPositive : value;
+        }
+
+        /**
          * 从当前配置值构建 RetentionPolicy。
          */
         public RetentionPolicy buildRetentionPolicy() {
                 return new RetentionPolicy()
-                                .setEnabled(retentionEnabled.get())
-                                .setMaxSizeBytes(maxSizeGB.get() * 1024L * 1024 * 1024)
-                                .setMinFreeSpaceBytes(minFreeSpaceGB.get() * 1024L * 1024 * 1024)
-                                .setMaxAgeDays(maxAgeDays.get());
+                                .setEnabled(isRetentionEnabled())
+                                .setMaxSizeBytes(getMaxSizeGB() * 1024L * 1024 * 1024)
+                                .setMinFreeSpaceBytes(getMinFreeSpaceGB() * 1024L * 1024 * 1024)
+                                .setMaxAgeDays(getMaxAgeDays())
+                                .setThinningPolicy(buildThinningPolicy());
         }
 }
