@@ -25,7 +25,7 @@ import java.util.PriorityQueue;
 import java.util.function.Function;
 
 /**
- * 阶段 1 快照主动抽稀规划器，支持 {@link ThinningMode#OFF}、{@link ThinningMode#POWER} 与 {@link ThinningMode#GFS}。
+ * 快照主动抽稀规划器，支持 {@link ThinningMode#OFF}、{@link ThinningMode#POWER} 与 {@link ThinningMode#GFS}。
  * <p>
  * 保护规则：
  * <ul>
@@ -67,7 +67,7 @@ public final class SnapshotThinningPlanner {
     }
 
     /**
-     * 按主动抽稀策略计算阶段 1 待淘汰快照的 {@code epochSeconds} 列表（按从旧到新排序）。
+     * 按主动抽稀策略计算待淘汰快照的 {@code epochSeconds} 列表（按从旧到新排序）。
      */
     public static List<Long> selectEvictions(
             Collection<SnapshotEntry> entries, ThinningPolicy policy, Long protectedNewEpoch, ZoneId zoneId) {

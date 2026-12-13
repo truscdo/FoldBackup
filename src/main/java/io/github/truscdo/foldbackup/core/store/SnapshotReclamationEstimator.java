@@ -16,13 +16,13 @@ public final class SnapshotReclamationEstimator {
     public record DeletionEstimate(long epochSeconds, String snapshotId, long reclaimedBytes,
                                    long cumulativeReclaimedBytes) {}
 
-    /** 两阶段淘汰模拟链：先按阶段 1 主动抽稀扣除，再在残余存活集上按最旧优先继续推演阶段 2。 */
-    public record TwoStageDeletionChain(List<DeletionEstimate> phase1Chain,
-                                        List<DeletionEstimate> phase2Chain,
-                                        long deduplicatedBlobBytes) {
-        public TwoStageDeletionChain {
-            phase1Chain = List.copyOf(phase1Chain);
-            phase2Chain = List.copyOf(phase2Chain);
+    /** 自动清理淘汰模拟链：先扣除主动抽稀待淘汰快照，再在残余存活集上按最旧优先推演硬边界限制可淘汰序列。 */
+    public record CleanupDeletionChain(List<DeletionEstimate> thinningChain,
+                                       List<DeletionEstimate> hardLimitChain,
+                                       long deduplicatedBlobBytes) {
+        public CleanupDeletionChain {
+            thinningChain = List.copyOf(thinningChain);
+            hardLimitChain = List.copyOf(hardLimitChain);
         }
     }
 
@@ -298,16 +298,16 @@ public final class SnapshotReclamationEstimator {
     }
 
     /**
-     * 基于冻结热核索引推演两阶段淘汰链：先扣除阶段 1 主动抽稀淘汰集合的引用计数，
-     * 再在残余存活快照上按最旧优先继续计算阶段 2 累计可回收字节。
+     * 基于冻结热核索引推演清理淘汰链：先扣除主动抽稀淘汰集合的引用计数，
+     * 再在残余存活快照上按最旧优先继续计算硬边界限制的累计可回收字节。
      */
-    public static TwoStageDeletionChain evaluateTwoStageDeletionChain(
-            MetadataIndex index, Collection<Long> phase1Epochs) {
+    public static CleanupDeletionChain evaluateCleanupDeletionChain(
+            MetadataIndex index, Collection<Long> thinningEpochs) {
         Objects.requireNonNull(index, "index");
-        Objects.requireNonNull(phase1Epochs, "phase1Epochs");
-        if (phase1Epochs.isEmpty()) {
+        Objects.requireNonNull(thinningEpochs, "thinningEpochs");
+        if (thinningEpochs.isEmpty()) {
             RepositorySpaceAnalysis analysis = analyze(index, 0L);
-            return new TwoStageDeletionChain(
+            return new CleanupDeletionChain(
                     List.of(), analysis.deletionChain(), analysis.summary().deduplicatedBlobBytes());
         }
 
@@ -320,49 +320,49 @@ public final class SnapshotReclamationEstimator {
             }
         }
 
-        List<Long> sortedPhase1 = validateAndSortPhase1(phase1Epochs, epoch -> {
+        List<Long> sortedThinning = validateAndSortThinning(thinningEpochs, epoch -> {
             SnapshotHeader h = index.findHeader(epoch);
             if (h == null) {
-                throw new IllegalArgumentException("Unknown phase-1 snapshot epoch: " + epoch);
+                throw new IllegalArgumentException("Unknown thinning snapshot epoch: " + epoch);
             }
             if (h.pinned()) {
-                throw new IllegalArgumentException("Phase-1 thinning cannot evict pinned snapshot: " + h.snapshotId());
+                throw new IllegalArgumentException("Active thinning cannot evict pinned snapshot: " + h.snapshotId());
             }
         });
-        Set<Long> phase1Set = new HashSet<>(sortedPhase1);
+        Set<Long> thinningSet = new HashSet<>(sortedThinning);
 
         int[] simRefs = totalRefs.clone();
         int[] seenMark = new int[index.blobCount()];
         int mark = 0;
         long cumulativeReclaimed = 0L;
 
-        List<DeletionEstimate> phase1Chain = new ArrayList<>(sortedPhase1.size());
-        for (long epoch : sortedPhase1) {
+        List<DeletionEstimate> thinningChain = new ArrayList<>(sortedThinning.size());
+        for (long epoch : sortedThinning) {
             int idx = index.findSnapshotIndex(epoch);
             MetadataIndex.HotSnapshot snap = index.snapshotAt(idx);
             mark++;
             long step = decrementHotSnapshotRefs(index, snap, simRefs, seenMark, mark);
             cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
-            phase1Chain.add(new DeletionEstimate(
+            thinningChain.add(new DeletionEstimate(
                     epoch, snap.header().snapshotId(), step, cumulativeReclaimed));
         }
 
         int snapCount = index.snapshotCount();
-        List<DeletionEstimate> phase2Chain = new ArrayList<>(Math.max(0, snapCount - sortedPhase1.size()));
+        List<DeletionEstimate> hardLimitChain = new ArrayList<>(Math.max(0, snapCount - sortedThinning.size()));
         for (int s = snapCount - 1; s >= 0; s--) {
             MetadataIndex.HotSnapshot snap = index.snapshotAt(s);
             SnapshotHeader header = snap.header();
-            if (header.pinned() || phase1Set.contains(header.epochSeconds())) {
+            if (header.pinned() || thinningSet.contains(header.epochSeconds())) {
                 continue;
             }
             mark++;
             long step = decrementHotSnapshotRefs(index, snap, simRefs, seenMark, mark);
             cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
-            phase2Chain.add(new DeletionEstimate(
+            hardLimitChain.add(new DeletionEstimate(
                     header.epochSeconds(), header.snapshotId(), step, cumulativeReclaimed));
         }
 
-        return new TwoStageDeletionChain(phase1Chain, phase2Chain, deduplicatedBlobBytes);
+        return new CleanupDeletionChain(thinningChain, hardLimitChain, deduplicatedBlobBytes);
     }
 
     private record HotRefLedger(int[] totalRefs, List<Long> pinnedEpochs, long logicalBytes) {}
@@ -412,9 +412,9 @@ public final class SnapshotReclamationEstimator {
         return step;
     }
 
-    private static List<Long> validateAndSortPhase1(
-            Collection<Long> phase1Epochs, java.util.function.LongConsumer validator) {
-        Set<Long> unique = new LinkedHashSet<>(phase1Epochs);
+    private static List<Long> validateAndSortThinning(
+            Collection<Long> thinningEpochs, java.util.function.LongConsumer validator) {
+        Set<Long> unique = new LinkedHashSet<>(thinningEpochs);
         List<Long> sorted = new ArrayList<>(unique.size());
         for (long epoch : unique) {
             validator.accept(epoch);
@@ -549,15 +549,15 @@ public final class SnapshotReclamationEstimator {
     }
 
     /**
-     * 基于快照清单列表推演两阶段淘汰链（先扣除阶段 1 抽稀集合，再推演阶段 2 最旧优先链）。
+     * 基于快照清单列表推演清理淘汰链（先扣除主动抽稀集合，再推演硬边界限制最旧优先链）。
      */
-    public static TwoStageDeletionChain evaluateTwoStageDeletionChain(
-            List<SnapshotManifest> snapshots, Collection<Long> phase1Epochs) {
+    public static CleanupDeletionChain evaluateCleanupDeletionChain(
+            List<SnapshotManifest> snapshots, Collection<Long> thinningEpochs) {
         Objects.requireNonNull(snapshots, "snapshots");
-        Objects.requireNonNull(phase1Epochs, "phase1Epochs");
-        if (phase1Epochs.isEmpty()) {
+        Objects.requireNonNull(thinningEpochs, "thinningEpochs");
+        if (thinningEpochs.isEmpty()) {
             RepositorySpaceAnalysis analysis = analyze(snapshots, 0L);
-            return new TwoStageDeletionChain(
+            return new CleanupDeletionChain(
                     List.of(), analysis.deletionChain(), analysis.summary().deduplicatedBlobBytes());
         }
 
@@ -572,41 +572,41 @@ public final class SnapshotReclamationEstimator {
             deduplicatedBlobBytes = Math.addExact(deduplicatedBlobBytes, sizes.get(path));
         }
 
-        List<Long> sortedPhase1 = validateAndSortPhase1(phase1Epochs, epoch -> {
+        List<Long> sortedThinning = validateAndSortThinning(thinningEpochs, epoch -> {
             SnapshotManifest m = byEpoch.get(epoch);
             if (m == null) {
-                throw new IllegalArgumentException("Unknown phase-1 snapshot epoch: " + epoch);
+                throw new IllegalArgumentException("Unknown thinning snapshot epoch: " + epoch);
             }
             if (m.isPinned()) {
-                throw new IllegalArgumentException("Phase-1 thinning cannot evict pinned snapshot: " + m.getSnapshotId());
+                throw new IllegalArgumentException("Active thinning cannot evict pinned snapshot: " + m.getSnapshotId());
             }
         });
-        Set<Long> phase1Set = new HashSet<>(sortedPhase1);
+        Set<Long> thinningSet = new HashSet<>(sortedThinning);
 
         Map<String, Integer> simRefs = new HashMap<>(totalRefs);
         long cumulativeReclaimed = 0L;
 
-        List<DeletionEstimate> phase1Chain = new ArrayList<>(sortedPhase1.size());
-        for (long epoch : sortedPhase1) {
+        List<DeletionEstimate> thinningChain = new ArrayList<>(sortedThinning.size());
+        for (long epoch : sortedThinning) {
             SnapshotManifest m = byEpoch.get(epoch);
             long step = decrementManifestRefs(pathsByEpoch.get(epoch), simRefs, sizes);
             cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
-            phase1Chain.add(new DeletionEstimate(epoch, m.getSnapshotId(), step, cumulativeReclaimed));
+            thinningChain.add(new DeletionEstimate(epoch, m.getSnapshotId(), step, cumulativeReclaimed));
         }
 
         List<SnapshotManifest> sorted = ledger.sorted();
-        List<DeletionEstimate> phase2Chain = new ArrayList<>(Math.max(0, sorted.size() - sortedPhase1.size()));
+        List<DeletionEstimate> hardLimitChain = new ArrayList<>(Math.max(0, sorted.size() - sortedThinning.size()));
         for (SnapshotManifest snapshot : sorted) {
             long epoch = snapshot.getEpochSeconds();
-            if (snapshot.isPinned() || phase1Set.contains(epoch)) {
+            if (snapshot.isPinned() || thinningSet.contains(epoch)) {
                 continue;
             }
             long step = decrementManifestRefs(pathsByEpoch.get(epoch), simRefs, sizes);
             cumulativeReclaimed = Math.addExact(cumulativeReclaimed, step);
-            phase2Chain.add(new DeletionEstimate(epoch, snapshot.getSnapshotId(), step, cumulativeReclaimed));
+            hardLimitChain.add(new DeletionEstimate(epoch, snapshot.getSnapshotId(), step, cumulativeReclaimed));
         }
 
-        return new TwoStageDeletionChain(phase1Chain, phase2Chain, deduplicatedBlobBytes);
+        return new CleanupDeletionChain(thinningChain, hardLimitChain, deduplicatedBlobBytes);
     }
 
     private record ManifestLedger(

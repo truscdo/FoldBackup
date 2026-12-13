@@ -117,10 +117,10 @@ class RetentionPolicyTest {
         assertFalse(policy.hasActiveRules());
     }
 
-    @Test void thinningReclaimedBytesCountTowardCapacityBeforePhase2HardLimits() {
+    @Test void thinningReclaimedBytesCountTowardCapacityBeforeHardLimits() {
         // S0(anchor, U0=50), S1(middle unique U1=60), S2(middle unique U2=20), S3(recent, U3=30), S4(newest, U4=50)
         // Total = 210, maxSize = 140 => deficit = 70.
-        // POWER phase 1 evicts S1 and S2 => reclaims 60 + 20 = 80 >= 70 => phase 2 deletes 0 extra snapshots!
+        // POWER active thinning evicts S1 and S2 => reclaims 60 + 20 = 80 >= 70 => hard limits delete 0 extra snapshots!
         var s0 = snapshot("S0", 0L, 50, "U0");
         var s1 = snapshot("S1", 100L, 60, "U1");
         var s2 = snapshot("S2", 200L, 20, "U2");
@@ -139,7 +139,7 @@ class RetentionPolicyTest {
         assertTrue(plan.targetSatisfied());
         assertEquals(Set.of(SnapshotCleanupPlanner.Reason.THINNING), plan.deletions().getFirst().reasons());
 
-        // Tighter limit (maxSize = 90 => deficit = 120): phase 1 frees 80, phase 2 continues from anchor S0 (50) -> total 130 >= 120!
+        // Tighter limit (maxSize = 90 => deficit = 120): active thinning frees 80, hard limits continue from anchor S0 (50) -> total 130 >= 120!
         var tighterPlan = policy.setMaxSizeBytes(90)
                 .plan(List.of(s0, s1, s2, s3, s4), 210, 1000, 10000L, 10000L, ZoneOffset.UTC);
         assertEquals(List.of(100L, 200L, 0L), tighterPlan.snapshotEpochs());

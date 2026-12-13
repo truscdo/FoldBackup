@@ -438,7 +438,7 @@ class CapacityCleanupTest {
         assertFalse(Files.exists(root.resolve(mid2Blob)));
     }
 
-    @Test void stage2RejectionAbortsEntireCommitWithoutApplyingPhase1Thinning() throws Exception {
+    @Test void hardLimitRejectionAbortsEntireCommitWithoutApplyingThinning() throws Exception {
         var store = new SnapshotStore(root);
         store.ensureInitialized();
         String anchorBlob = blob("anchor", 1024);
@@ -493,8 +493,8 @@ class CapacityCleanupTest {
                 snapshot("S-20260901_000050", 1_500L, "backdated"), policy);
         assertTrue(result.capacityOverLimitBytes() > 0);
         assertEquals(1, result.pinnedSnapshots());
-        // Phase 1 exempts backdated (1500) & pinned (1000) & latest (10000), evicts mid (2000);
-        // Phase 2 under soft quota keeps backdated (1500) & latest? Wait: latest (10000) is unpinned, capacity deficit still > 0, so Phase 2 deletes latest (10000)!
+        // Active thinning exempts backdated (1500) & pinned (1000) & latest (10000), evicts mid (2000);
+        // Hard limits under soft quota keep backdated (1500) & latest? Wait: latest (10000) is unpinned, capacity deficit still > 0, so hard limits delete latest (10000)!
         assertEquals(List.of("S-20260901_000050", "S-20260901_000000"), store.listSnapshots());
         assertTrue(Files.exists(root.resolve(pinnedBlob)));
         assertTrue(Files.exists(root.resolve(backdatedBlob)));
@@ -502,7 +502,7 @@ class CapacityCleanupTest {
         assertFalse(Files.exists(root.resolve(latestBlob)));
     }
 
-    @Test void powerThinningProtectsAnchorInPhase1ButPhase2AgeStillEvictsExpiredAnchor() throws Exception {
+    @Test void powerThinningProtectsAnchorButAgeLimitStillEvictsExpiredAnchor() throws Exception {
         var store = new SnapshotStore(root);
         store.ensureInitialized();
         long now = System.currentTimeMillis() / 1000L;
@@ -527,8 +527,8 @@ class CapacityCleanupTest {
 
         store.saveSnapshot(snapshot("S-20260903_000000", now, "fresh-age"), policy);
 
-        // Phase 1 POWER protects anchor (S0) and evicts crowded mid1 (S1), leaving S2 (span to S3 > allowedGap);
-        // Phase 2 AGE (maxAgeDays=3) then evicts expired S0 and S2, keeping only S3 and S4.
+        // Active thinning (POWER) protects anchor (S0) and evicts crowded mid1 (S1), leaving S2 (span to S3 > allowedGap);
+        // Hard limit AGE (maxAgeDays=3) then evicts expired S0 and S2, keeping only S3 and S4.
         assertEquals(List.of("S-20260903_000000", "S-20260902_000000"), store.listSnapshots());
         assertFalse(Files.exists(root.resolve(anchorBlob)));
         assertFalse(Files.exists(root.resolve(mid1Blob)));
@@ -537,7 +537,7 @@ class CapacityCleanupTest {
         assertTrue(Files.exists(root.resolve(freshBlob)));
     }
 
-    @Test void gfsThinningCombinesWithPinnedProtectionAndPhase2CapacityLimit() throws Exception {
+    @Test void gfsThinningCombinesWithPinnedProtectionAndCapacityLimit() throws Exception {
         var store = new SnapshotStore(root);
         store.ensureInitialized();
 
@@ -571,8 +571,8 @@ class CapacityCleanupTest {
 
         store.saveSnapshot(snapshot("S-20200615_100000", junEpoch, "gfs-jun"), policy);
 
-        // Phase 1 GFS keeps top-3 monthly buckets (Jun, May->may-new, Apr) + pinned Mar, evicting may-old (3000B);
-        // Remaining 8000B + index.db still exceeds 7500B, so Phase 2 skips pinned Mar and evicts Apr (2000B).
+        // Active thinning (GFS) keeps top-3 monthly buckets (Jun, May->may-new, Apr) + pinned Mar, evicting may-old (3000B);
+        // Remaining 8000B + index.db still exceeds 7500B, so hard limits skip pinned Mar and evict Apr (2000B).
         assertEquals(List.of("S-20200615_100000", "S-20200511_100000", "S-20200315_100000"), store.listSnapshots());
         assertTrue(Files.exists(root.resolve(marBlob)));
         assertFalse(Files.exists(root.resolve(aprBlob)));

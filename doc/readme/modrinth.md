@@ -281,7 +281,7 @@ The archive format is independent of the Minecraft version. You can use the CLI 
 
 Automatic cleanup supports simple snapshot expiration and space limits, as well as active thinning to keep snapshots dense in the near term and sparse in the long term.
 
-Each time a new snapshot is committed, automatic cleanup runs in two phases: **active thinning** runs first, followed by **age, capacity, and free-space limits** on the remaining snapshots (evicting oldest first).
+Each time a new snapshot is committed, automatic cleanup runs **active thinning** first, followed by **hard limits** (age, capacity, and free-space limits, evicting oldest first) on the remaining snapshots.
 
 By default, `retention.thinning.mode = "OFF"`, which disables active thinning. If you want to reduce the density of older snapshots and reserve space for recent ones, set the mode to `POWER` or `GFS`:
 
@@ -327,7 +327,7 @@ monthly = 12
 
 **Recommended tiers and snapshot count upper bounds (measured at the default `scheduling.intervalMinutes = 30`):**
 
-> The upper bounds below assume **24/7 continuous online activity** (48 backups per day) and exclude `PIN` snapshots. Because FoldBackup accumulates player online time, most worlds will not reach these ceilings (`POWER` often holds around half the ceiling when players are online a few hours a day; `GFS` skips idle periods, so long-term quotas still fill up over time). `PIN` snapshots are kept additionally outside the thinning quota; if `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` limits are exceeded, Phase 2 still continues evicting from the oldest unprotected snapshots.
+> The upper bounds below assume **24/7 continuous online activity** (48 backups per day) and exclude `PIN` snapshots. Because FoldBackup accumulates player online time, most worlds will not reach these ceilings (`POWER` often holds around half the ceiling when players are online a few hours a day; `GFS` skips idle periods, so long-term quotas still fill up over time). `PIN` snapshots are kept additionally outside the thinning quota; if `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` hard limits are exceeded, hard-limit cleanup still continues evicting from the oldest unprotected snapshots.
 
 **`POWER` recommended tiers:**
 
@@ -445,7 +445,7 @@ The configuration file is located at `config/foldbackup-server.toml` in the work
 | `localization.defaultLanguage` | `en_us` | Language used when player language detection is disabled or the reported language is unsupported; one of `zh_cn`, `en_us`, `es_es`, `pt_br`, `ru_ru` |
 | `localization.autoDetectPlayerLanguage` | `true` | Use each player's reported language when it is supported |
 
-> **Warning**: **Automatic cleanup may delete all unpinned snapshots.** Active thinning is off by default (`retention.thinning.mode = "OFF"`), leaving only repository size (50 GiB) and free space (5 GiB) bounds, so automatic cleanup can delete recent snapshots to satisfy those targets; even with active thinning enabled, `keepRecentSnapshots` only shields snapshots from active thinning and Phase 2 still evicts oldest first when age, capacity, or free-space limits trigger.
+> **Warning**: **Automatic cleanup may delete all unpinned snapshots.** Active thinning is off by default (`retention.thinning.mode = "OFF"`), leaving only repository size (50 GiB) and free space (5 GiB) bounds, so automatic cleanup can delete recent snapshots to satisfy those targets; even with active thinning enabled, `keepRecentSnapshots` only shields snapshots from active thinning, while hard limits still evict oldest first when age, capacity, or free-space limits trigger.
 >
 > Pin important snapshots with `/foldbackup pin <snapshot-id>` (or via CLI/TUI) to enable snapshot protection and exempt them from both active thinning and hard-limit cleanup; setting `maxSizeGB`, `minFreeSpaceGB`, and `maxAgeDays` to 0 disables only the age/capacity/free-space limits—to disable all automatic cleanup completely, set `retention.enabled` to `false` (or also keep `retention.thinning.mode = "OFF"`).
 

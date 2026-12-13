@@ -3,7 +3,7 @@ package io.github.truscdo.foldbackup.core.backup;
 import java.util.Objects;
 
 /**
- * 阶段 1 快照主动抽稀配置。
+ * 快照主动抽稀配置。
  * <p>
  * 支持 {@link ThinningMode#OFF}、{@link ThinningMode#POWER} 与 {@link ThinningMode#GFS}。
  * 默认模式为 {@link ThinningMode#OFF}，与历史默认行为保持一致。

@@ -174,7 +174,7 @@ public class FoldBackupConfig {
                                                 + "POWER (smooth-plateau power-law min-gap eviction), or GFS (fixed-period bucketing)")
                                 .defineEnum("mode", ThinningMode.OFF);
                 keepRecentSnapshots = builder
-                                .comment("Shared by POWER and GFS: protect the newest N snapshots from Phase 1 active thinning "
+                                .comment("Shared by POWER and GFS: protect the newest N snapshots from active thinning "
                                                 + "(0 = only exempt the newly committed latest snapshot)")
                                 .defineInRange("keepRecentSnapshots", ThinningPolicy.DEFAULT_KEEP_RECENT_SNAPSHOTS, 0, 100000);
 
@@ -365,7 +365,7 @@ public class FoldBackupConfig {
         }
 
         /**
-         * 从当前配置值构建阶段 1 主动抽稀策略。
+         * 从当前配置值构建主动抽稀策略。
          */
         public ThinningPolicy buildThinningPolicy() {
                 int effectiveInterval = Math.clamp(getIntervalMinutes(),

@@ -9,7 +9,7 @@ import java.time.ZoneId;
 import java.util.*;
 
 /**
- * 两阶段快照自动清理规划器（阶段 1 主动抽稀 + 阶段 2 最旧优先硬边界限制），不修改索引或文件。
+ * 快照自动清理规划器（先主动抽稀，再按最旧优先执行硬边界限制），不修改索引或文件。
  * 调用者须在同一个仓库写会话中取得输入、规划并提交删除。
  * 若与新快照一起提交，snapshots 必须包含新快照（含其复用的 blob）。
  */
@@ -54,18 +54,18 @@ public final class SnapshotCleanupPlanner {
                 null, null, ZoneId.systemDefault());
     }
 
-    /** 基于冻结热核索引规划两阶段清理（阶段 1 主动抽稀 + 阶段 2 硬边界兜底）。 */
+    /** 基于冻结热核索引规划自动清理（先主动抽稀，再执行硬边界限制）。 */
     public static Plan plan(MetadataIndex index, long currentBytes,
                             long capacityDeficit, long freeSpaceDeficit,
                             long nowSeconds, long maxAgeDays,
                             ThinningPolicy thinningPolicy, Long protectedNewEpoch, ZoneId zoneId) {
         validateLimits(currentBytes, capacityDeficit, freeSpaceDeficit, maxAgeDays);
         ZoneId effectiveZone = zoneId == null ? ZoneId.systemDefault() : zoneId;
-        List<Long> phase1Epochs = (thinningPolicy != null && thinningPolicy.isActive())
+        List<Long> thinningEpochs = (thinningPolicy != null && thinningPolicy.isActive())
                 ? SnapshotThinningPlanner.selectEvictions(index, thinningPolicy, protectedNewEpoch, effectiveZone)
                 : List.of();
-        SnapshotReclamationEstimator.TwoStageDeletionChain chain =
-                SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(index, phase1Epochs);
+        SnapshotReclamationEstimator.CleanupDeletionChain chain =
+                SnapshotReclamationEstimator.evaluateCleanupDeletionChain(index, thinningEpochs);
         return buildPlan(chain, currentBytes, capacityDeficit, freeSpaceDeficit, nowSeconds, maxAgeDays);
     }
 
@@ -77,19 +77,19 @@ public final class SnapshotCleanupPlanner {
                 null, null, ZoneId.systemDefault());
     }
 
-    /** 基于快照清单规划两阶段清理（阶段 1 主动抽稀 + 阶段 2 硬边界兜底）。 */
+    /** 基于快照清单规划自动清理（先主动抽稀，再执行硬边界限制）。 */
     public static Plan plan(List<SnapshotManifest> snapshots, long currentBytes,
                             long capacityDeficit, long freeSpaceDeficit,
                             long nowSeconds, long maxAgeDays,
                             ThinningPolicy thinningPolicy, Long protectedNewEpoch, ZoneId zoneId) {
         validateLimits(currentBytes, capacityDeficit, freeSpaceDeficit, maxAgeDays);
         ZoneId effectiveZone = zoneId == null ? ZoneId.systemDefault() : zoneId;
-        List<Long> phase1Epochs = (thinningPolicy != null && thinningPolicy.isActive())
+        List<Long> thinningEpochs = (thinningPolicy != null && thinningPolicy.isActive())
                 ? SnapshotThinningPlanner.selectEvictionsFromManifests(
                         snapshots, thinningPolicy, protectedNewEpoch, effectiveZone)
                 : List.of();
-        SnapshotReclamationEstimator.TwoStageDeletionChain chain =
-                SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(snapshots, phase1Epochs);
+        SnapshotReclamationEstimator.CleanupDeletionChain chain =
+                SnapshotReclamationEstimator.evaluateCleanupDeletionChain(snapshots, thinningEpochs);
         return buildPlan(chain, currentBytes, capacityDeficit, freeSpaceDeficit, nowSeconds, maxAgeDays);
     }
 
@@ -101,7 +101,7 @@ public final class SnapshotCleanupPlanner {
             throw new IllegalArgumentException("Byte counts must be nonnegative");
     }
 
-    private static Plan buildPlan(SnapshotReclamationEstimator.TwoStageDeletionChain chain,
+    private static Plan buildPlan(SnapshotReclamationEstimator.CleanupDeletionChain chain,
                                   long currentBytes, long capacityDeficit,
                                   long freeSpaceDeficit, long nowSeconds, long maxAgeDays) {
         long cutoff = maxAgeDays == 0 ? Long.MIN_VALUE
@@ -113,12 +113,12 @@ public final class SnapshotCleanupPlanner {
 
         List<Deletion> deletions = new ArrayList<>();
         long reclaimed = 0L;
-        for (SnapshotReclamationEstimator.DeletionEstimate estimate : chain.phase1Chain()) {
+        for (SnapshotReclamationEstimator.DeletionEstimate estimate : chain.thinningChain()) {
             deletions.add(new Deletion(estimate.epochSeconds(), estimate.snapshotId(),
                     Set.of(Reason.THINNING), estimate.reclaimedBytes(), estimate.cumulativeReclaimedBytes()));
             reclaimed = estimate.cumulativeReclaimedBytes();
         }
-        for (SnapshotReclamationEstimator.DeletionEstimate estimate : chain.phase2Chain()) {
+        for (SnapshotReclamationEstimator.DeletionEstimate estimate : chain.hardLimitChain()) {
             boolean expired = maxAgeDays > 0 && estimate.epochSeconds() < cutoff;
             if (!expired && reclaimed >= requiredReclaimedBytes) break;
             Set<Reason> reasons = EnumSet.noneOf(Reason.class);

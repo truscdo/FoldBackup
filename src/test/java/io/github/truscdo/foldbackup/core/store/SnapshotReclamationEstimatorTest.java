@@ -158,7 +158,7 @@ class SnapshotReclamationEstimatorTest {
     }
 
     @Test
-    void twoStageDeletionChainMatchesBetweenHotIndexAndManifests(@TempDir Path tempDir) throws Exception {
+    void cleanupDeletionChainMatchesBetweenHotIndexAndManifests(@TempDir Path tempDir) throws Exception {
         // Snapshots: S1(epoch 1: SHARED_12, U1), S2(epoch 2: SHARED_12, SHARED_23, U2),
         // S3(epoch 3: SHARED_23, U3), S4(epoch 4, pinned: U4), S5(epoch 5: U5)
         Map<String, Long> sizes = Map.of(
@@ -181,27 +181,27 @@ class SnapshotReclamationEstimatorTest {
             store.saveSnapshot(m);
         }
 
-        // Phase 1 deletes epoch 2: reclaims only U2 (20). Phase 2 sees epoch 1 (110: U1+SHARED_12), epoch 3 (70: U3+SHARED_23), epoch 5 (60).
-        var fromManifests = SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(
+        // Active thinning deletes epoch 2: reclaims only U2 (20). Hard limits see epoch 1 (110: U1+SHARED_12), epoch 3 (70: U3+SHARED_23), epoch 5 (60).
+        var fromManifests = SnapshotReclamationEstimator.evaluateCleanupDeletionChain(
                 List.of(s5, s3, s1, s4, s2), List.of(2L));
-        var fromIndex = SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(
+        var fromIndex = SnapshotReclamationEstimator.evaluateCleanupDeletionChain(
                 store.getIndex(), List.of(2L));
 
         assertEquals(fromManifests, fromIndex);
         assertEquals(List.of(new SnapshotReclamationEstimator.DeletionEstimate(2L, "S-20260901_110000", 20L, 20L)),
-                fromIndex.phase1Chain());
+                fromIndex.thinningChain());
         assertEquals(List.of(
                         new SnapshotReclamationEstimator.DeletionEstimate(1L, "S-20260901_100000", 110L, 130L),
                         new SnapshotReclamationEstimator.DeletionEstimate(3L, "S-20260901_120000", 70L, 200L),
                         new SnapshotReclamationEstimator.DeletionEstimate(5L, "S-20260901_140000", 60L, 260L)),
-                fromIndex.phase2Chain());
+                fromIndex.hardLimitChain());
         assertEquals(310L, fromIndex.deduplicatedBlobBytes());
 
-        // Attempting to put pinned snapshot in phase 1 must fail fast on both paths.
+        // Attempting to put pinned snapshot in active thinning must fail fast on both paths.
         assertThrows(IllegalArgumentException.class,
-                () -> SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(store.getIndex(), List.of(4L)));
+                () -> SnapshotReclamationEstimator.evaluateCleanupDeletionChain(store.getIndex(), List.of(4L)));
         assertThrows(IllegalArgumentException.class,
-                () -> SnapshotReclamationEstimator.evaluateTwoStageDeletionChain(List.of(s1, s4), List.of(4L)));
+                () -> SnapshotReclamationEstimator.evaluateCleanupDeletionChain(List.of(s1, s4), List.of(4L)));
     }
 
     private static SnapshotManifest canonicalSnapshot(String id, long epoch, Map<String, Long> sizes, String... keys) {

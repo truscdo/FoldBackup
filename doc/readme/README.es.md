@@ -279,7 +279,7 @@ El formato de archivo es independiente de la versión de Minecraft. Puedes usar 
 
 La limpieza automática admite expiración simple por antigüedad y límites de espacio, así como una reducción activa para mantener las instantáneas densas a corto plazo y espaciadas a largo plazo.
 
-Cada vez que se guarda una nueva instantánea, la limpieza automática se ejecuta en dos fases: primero se aplica la **reducción activa** y, sobre las instantáneas restantes, se aplican los **límites de antigüedad, capacidad y espacio libre** (eliminando primero las más antiguas).
+Cada vez que se guarda una nueva instantánea, la limpieza automática ejecuta primero la **reducción activa** y, sobre las instantáneas restantes, aplica los **límites duros** (antigüedad, capacidad y espacio libre, eliminando primero las más antiguas).
 
 De forma predeterminada, `retention.thinning.mode = "OFF"`, por lo que no se realiza reducción activa. Si deseas reducir la densidad de las instantáneas antiguas y reservar espacio para las recientes, establece el modo en `POWER` o `GFS`:
 
@@ -325,7 +325,7 @@ monthly = 12
 
 **Niveles recomendados y límite máximo de instantáneas (calculado con `scheduling.intervalMinutes = 30` por defecto):**
 
-> Los límites siguientes asumen **actividad continua 24/7** (48 copias al día) y excluyen instantáneas `PIN`. Como FoldBackup acumula tiempo con jugadores en línea, la mayoría de los mundos no llenarán estos máximos (en `POWER`, jugar unas pocas horas al día suele mantener cerca de la mitad del límite; en `GFS`, al omitir períodos vacíos, las cuotas a largo plazo acaban llenándose con el tiempo). Las instantáneas `PIN` se conservan aparte fuera de la cuota; si se superan `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays`, la fase 2 seguirá eliminando desde la instantánea sin protección más antigua.
+> Los límites siguientes asumen **actividad continua 24/7** (48 copias al día) y excluyen instantáneas `PIN`. Como FoldBackup acumula tiempo con jugadores en línea, la mayoría de los mundos no llenarán estos máximos (en `POWER`, jugar unas pocas horas al día suele mantener cerca de la mitad del límite; en `GFS`, al omitir períodos vacíos, las cuotas a largo plazo acaban llenándose con el tiempo). Las instantáneas `PIN` se conservan aparte fuera de la cuota; si se superan los límites duros `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays`, la limpieza por límites duros seguirá eliminando desde la instantánea sin protección más antigua.
 
 **Niveles recomendados para `POWER`:**
 
@@ -440,7 +440,7 @@ El archivo de configuración se encuentra por defecto en `config/foldbackup-serv
 | `localization.autoDetectPlayerLanguage` | `true` | Usar el idioma configurado por cada jugador cuando esté soportado |
 
 > [!WARNING]
-> **La limpieza automática puede eliminar todas las instantáneas sin protección.** La reducción activa está desactivada por defecto (`retention.thinning.mode = "OFF"`), restringiendo solo el tamaño del repositorio (50 GiB) y el espacio libre (5 GiB), por lo que la limpieza automática puede eliminar instantáneas recientes para cumplir esos objetivos; incluso con la reducción activa activada, `keepRecentSnapshots` solo protege frente a la reducción activa y la fase 2 seguirá eliminando desde la más antigua si se alcanzan los límites de antigüedad, capacidad o espacio libre.
+> **La limpieza automática puede eliminar todas las instantáneas sin protección.** La reducción activa está desactivada por defecto (`retention.thinning.mode = "OFF"`), restringiendo solo el tamaño del repositorio (50 GiB) y el espacio libre (5 GiB), por lo que la limpieza automática puede eliminar instantáneas recientes para cumplir esos objetivos; incluso con la reducción activa activada, `keepRecentSnapshots` solo protege frente a la reducción activa, mientras que los límites duros seguirán eliminando desde la más antigua si se alcanzan los límites de antigüedad, capacidad o espacio libre.
 >
 > Usa `/foldbackup pin <snapshot-id>` (o la CLI/TUI) para activar la protección de instantáneas (`PIN`) y eximirlas tanto de la reducción activa como de los límites duros; establecer `maxSizeGB`, `minFreeSpaceGB` y `maxAgeDays` en 0 solo desactiva los límites de antigüedad/capacidad/espacio libre; para desactivar por completo toda limpieza automática, establece `retention.enabled` en `false` (o mantén también `retention.thinning.mode = "OFF"`).
 

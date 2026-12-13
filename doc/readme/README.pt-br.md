@@ -279,7 +279,7 @@ O formato de arquivo é independente da versão do Minecraft. Você pode usar a 
 
 A limpeza automática suporta expiração simples por tempo e limites de espaço, além de redução ativa para manter os snapshots densos no curto prazo e espaçados no longo prazo.
 
-Sempre que um novo snapshot é salvo, a limpeza automática é executada em duas fases: primeiro a **redução ativa** e, nos snapshots restantes, os **limites de idade, capacidade e espaço livre** (removendo os mais antigos primeiro).
+Sempre que um novo snapshot é salvo, a limpeza automática executa primeiro a **redução ativa** e, nos snapshots restantes, os **limites rígidos** (idade, capacidade e espaço livre, removendo os mais antigos primeiro).
 
 Por padrão, `retention.thinning.mode = "OFF"`, desativando a redução ativa. Se quiser reduzir a densidade dos snapshots mais antigos e reservar espaço para os recentes, defina o modo como `POWER` ou `GFS`:
 
@@ -325,7 +325,7 @@ monthly = 12
 
 **Faixas recomendadas e limites máximos de snapshots (medidos com `scheduling.intervalMinutes = 30` padrão):**
 
-> Os limites abaixo consideram **atividade contínua 24/7** (48 backups por dia) e excluem snapshots `PIN`. Como o FoldBackup conta o tempo online dos jogadores, a maioria dos mundos não atinge esses tetos (no `POWER`, jogar poucas horas por dia costuma manter cerca de metade do limite; no `GFS`, como períodos vazios são ignorados, as cotas de longo prazo ainda se completam ao longo do tempo). Snapshots `PIN` são mantidos fora da cota; se os limites `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` forem atingidos, a fase 2 continuará removendo a partir do snapshot desprotegido mais antigo.
+> Os limites abaixo consideram **atividade contínua 24/7** (48 backups por dia) e excluem snapshots `PIN`. Como o FoldBackup conta o tempo online dos jogadores, a maioria dos mundos não atinge esses tetos (no `POWER`, jogar poucas horas por dia costuma manter cerca de metade do limite; no `GFS`, como períodos vazios são ignorados, as cotas de longo prazo ainda se completam ao longo do tempo). Snapshots `PIN` são mantidos fora da cota; se os limites rígidos `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` forem atingidos, a limpeza por limites rígidos continuará removendo a partir do snapshot desprotegido mais antigo.
 
 **Faixas recomendadas no modo `POWER`:**
 
@@ -440,7 +440,7 @@ O arquivo de configuração fica localizado em `config/foldbackup-server.toml` n
 | `localization.autoDetectPlayerLanguage` | `true` | Usar o idioma informado por cada jogador quando for suportado |
 
 > [!WARNING]
-> **A limpeza automática pode excluir todos os snapshots desprotegidos.** A redução ativa vem desativada por padrão (`retention.thinning.mode = "OFF"`), restringindo apenas o tamanho do repositório (50 GiB) e o espaço livre (5 GiB), portanto a limpeza automática pode excluir snapshots recentes para atingir essas metas; mesmo com a redução ativa ligada, `keepRecentSnapshots` protege apenas contra a redução ativa e a fase 2 continuará removendo dos mais antigos quando os limites de idade, capacidade ou espaço livre forem atingidos.
+> **A limpeza automática pode excluir todos os snapshots desprotegidos.** A redução ativa vem desativada por padrão (`retention.thinning.mode = "OFF"`), restringindo apenas o tamanho do repositório (50 GiB) e o espaço livre (5 GiB), portanto a limpeza automática pode excluir snapshots recentes para atingir essas metas; mesmo com a redução ativa ligada, `keepRecentSnapshots` protege apenas contra a redução ativa, enquanto os limites rígidos continuarão removendo dos mais antigos quando os limites de idade, capacidade ou espaço livre forem atingidos.
 >
 > Use `/foldbackup pin <snapshot-id>` (ou pela CLI/TUI) para ativar a proteção de snapshot (`PIN`) e isentá-los tanto da redução ativa quanto dos limites rígidos; definir `maxSizeGB`, `minFreeSpaceGB` e `maxAgeDays` como 0 desativa apenas os limites de idade/capacidade/espaço livre—para desativar completamente toda a limpeza automática, defina `retention.enabled` como `false` (ou mantenha também `retention.thinning.mode = "OFF"`).
 

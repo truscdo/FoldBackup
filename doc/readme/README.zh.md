@@ -281,7 +281,7 @@ CLI 也可以完成同样的导出快照为游戏存档：`snapshot export <快�
 
 自动清理支持简单的快照过期和空间限制，同时也支持控制快照“近密远疏”的主动抽稀。
 
-每次提交新快照都会按两阶段执行自动清理：先执行**主动抽稀**，再在剩余快照上执行**年龄、容量与剩余空间限制**（按最旧优先清理）。
+每次提交新快照都会按顺序执行自动清理：先执行**主动抽稀**，再在剩余快照上执行**硬边界限制**（年龄、容量与剩余空间，按最旧优先清理）。
 
 默认 `retention.thinning.mode = "OFF"`，不会进行主动抽稀。如果希望降低旧快照的密度，将空间用于近期快照，可将模式设为 `POWER` 或 `GFS`：
 
@@ -327,7 +327,7 @@ monthly = 12
 
 **推荐档位与快照数量上限（按默认 `scheduling.intervalMinutes = 30` 测算）：**
 
-> 下表上限按 **24 小时连续满在线**（每天 48 份）且不含 `PIN` 保护快照测算；实际因按玩家在线时间累计触发，多数场景不会填满上限（`POWER` 下日均游玩数小时通常只有上限的一半左右；`GFS` 因跳过空白时段，长期名额仍会逐步占满）。若触及 `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` 限制，阶段 2 仍会按最旧优先继续清理。
+> 下表上限按 **24 小时连续满在线**（每天 48 份）且不含 `PIN` 保护快照测算；实际因按玩家在线时间累计触发，多数场景不会填满上限（`POWER` 下日均游玩数小时通常只有上限的一半左右；`GFS` 因跳过空白时段，长期名额仍会逐步占满）。若触及 `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` 硬边界限制，仍会按最旧优先继续清理。
 
 **`POWER` 模式推荐档位：**
 
@@ -442,9 +442,9 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 | `localization.autoDetectPlayerLanguage` | `true` | 玩家上报的语言受支持时按其显示 |
 
 > [!WARNING]
-> **自动清理可能删除全部未受保护的快照。** 默认主动抽稀处于关闭状态（`retention.thinning.mode = "OFF"`），只限制仓库容量（50 GiB）与剩余空间（5 GiB），因此自动清理可能为满足这两个目标而删除较新的快照；即使开启主动抽稀，`keepRecentSnapshots` 也仅保护快照免于主动抽稀，在年龄、容量或剩余空间触发限制时仍会按最旧优先继续清理。
+> **自动清理可能删除全部未受保护的快照。** 默认主动抽稀处于关闭状态（`retention.thinning.mode = "OFF"`），只限制仓库容量（50 GiB）与剩余空间（5 GiB），因此自动清理可能为满足这两个目标而删除较新的快照；即使开启主动抽稀，`keepRecentSnapshots` 也仅保护快照免于主动抽稀，在触发年龄、容量或剩余空间的硬边界限制时仍会按最旧优先继续清理。
 >
-> 重要快照可使用 `/foldbackup pin <快照ID>`（或通过 CLI / TUI）开启快照保护，可同时豁免主动抽稀与硬边界清理；仅将 `maxSizeGB`、`minFreeSpaceGB`、`maxAgeDays` 设为 0 只会关闭年龄/容量/剩余空间限制，如需彻底关闭全部自动清理，请将 `retention.enabled` 设为 `false`（或同时保持 `retention.thinning.mode = "OFF"`）。
+> 重要快照可使用 `/foldbackup pin <快照ID>`（或通过 CLI / TUI）开启快照保护，可同时豁免主动抽稀与硬边界限制清理；仅将 `maxSizeGB`、`minFreeSpaceGB`、`maxAgeDays` 设为 0 只会关闭年龄/容量/剩余空间限制，如需彻底关闭全部自动清理，请将 `retention.enabled` 设为 `false`（或同时保持 `retention.thinning.mode = "OFF"`）。
 
 `general.excludePatterns` 按游戏存档目录内的相对路径匹配，路径分隔符使用 `/` 且不能带前导 `/`。默认排除 `**/session.lock`、`**/backups`、`**/.backups`、`**/*.wip` 和 `**/DistantHorizons.sqlite`；匹配目录时会排除整个子目录树，以 `/` 结尾的规则（如 `backups/`）仅匹配目录。离线 CLI / TUI 创建快照时的过滤选项见上方「创建备份」。
 
