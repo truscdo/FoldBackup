@@ -5,6 +5,7 @@ import io.github.truscdo.foldbackup.core.store.RegionEntry;
 import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -48,6 +49,8 @@ public class ScanResult {
     }
 
     void finalizeResult() {
+        regions.sort(Comparator.comparing(RegionEntry::getFilename));
+        files.sort(Comparator.comparing(FileEntry::getFilename));
         SnapshotManifest.Summary summary = toSummary();
         totalCompressedBytes = summary.getTotalCompressedBytes();
         totalUncompressedBytes = summary.getTotalUncompressedBytes();

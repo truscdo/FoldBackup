@@ -580,4 +580,106 @@ class CapacityCleanupTest {
         assertTrue(Files.exists(root.resolve(mayNewBlob)));
         assertTrue(Files.exists(root.resolve(junBlob)));
     }
+
+    @Test void retentionWithZeroEvictionsAndMergedCleanupVerifiesLiveAndOrphanBlobs() throws Exception {
+        var store = new SnapshotStore(root);
+        store.ensureInitialized();
+        String live = blob("keep-live", 256);
+        // 无淘汰且无孤儿的保留策略提交（走零二次遍历快路径，仍验证用量与策略）
+        var result = store.saveSnapshotWithResult(snapshot(OLD, 1, "keep-live"),
+                new RetentionPolicy().setMaxSizeBytes(64 * 1024));
+        assertEquals(SnapshotStore.SaveResult.NONE, result);
+        assertEquals(List.of(OLD), store.listSnapshots());
+        assertTrue(Files.exists(root.resolve(live)));
+
+        // 单趟 deleteOrphansAndMeasureUsage：同时清理孤儿副本并核验存活副本与失败计数
+        String orphan = blob("stale-orphan", 512);
+        var maintenance = new BlobMaintenance(root);
+        var merged = maintenance.deleteOrphansAndMeasureUsage(Map.of(live, 256L));
+        assertTrue(merged.gc().isClean());
+        assertEquals(1, merged.gc().deletedFiles());
+        assertEquals(512L, merged.gc().reclaimedBytes());
+        assertFalse(Files.exists(root.resolve(orphan)));
+        assertEquals(256L + Files.size(root.resolve("index.db")), merged.usage().totalBytes());
+
+        // 大小不匹配或缺失引用时 fail-closed
+        assertThrows(IOException.class, () -> maintenance.deleteOrphansAndMeasureUsage(Map.of(live, 128L)));
+        assertThrows(IOException.class,
+                () -> maintenance.deleteOrphansAndMeasureUsage(Map.of(live, 256L, "blobs/00/missing.zst", 10L)));
+    }
+
+    @Test void postCommitSkipsSecondWalkOnlyWhenNoEvictionsAndNoOrphansAndCountsFailedOrphanBytes() throws Exception {
+        class TrackingMaintenance extends BlobMaintenance {
+            int mergedCalls;
+            boolean failDelete;
+
+            TrackingMaintenance() {
+                super(root);
+            }
+
+            @Override
+            public CleanupAndUsage deleteOrphansAndMeasureUsage(Map<String, Long> expected) throws IOException {
+                mergedCalls++;
+                return super.deleteOrphansAndMeasureUsage(expected);
+            }
+
+            @Override
+            protected boolean deleteOrphan(Path file) throws IOException {
+                if (failDelete) {
+                    throw new IOException("injected orphan delete failure");
+                }
+                return super.deleteOrphan(file);
+            }
+        }
+
+        var maintenance = new TrackingMaintenance();
+        var store = new SnapshotStore(root, new IndexStore(root.resolve("index.db")), maintenance);
+        store.ensureInitialized();
+
+        String live1 = blob("skip-walk-1", 256);
+        var policy = new RetentionPolicy().setMaxSizeBytes(64 * 1024);
+        store.saveSnapshotWithResult(snapshot(OLD, 1, "skip-walk-1"), policy);
+        assertEquals(0, maintenance.mergedCalls, "zero evictions and zero orphans must skip post-commit walk");
+
+        // 预存孤儿且本次保留策略不淘汰快照：必须进入单趟合并清理并删掉预存孤儿
+        String preexistingOrphan = blob("preexisting-orphan", 384);
+        String live2 = blob("skip-walk-2", 256);
+        store.saveSnapshotWithResult(snapshot(MIDDLE, 2, "skip-walk-2"), policy);
+        assertEquals(1, maintenance.mergedCalls, "preexisting orphan must trigger merged post-commit cleanup");
+        assertFalse(Files.exists(root.resolve(preexistingOrphan)));
+        assertTrue(Files.exists(root.resolve(live1)));
+        assertTrue(Files.exists(root.resolve(live2)));
+
+        // 孤儿删除失败时：failedFiles=1，且未能删除的孤儿字节必须仍计入 totalBytes
+        String stuckOrphan = blob("stuck-orphan", 512);
+        maintenance.failDelete = true;
+        var failedMerged = maintenance.deleteOrphansAndMeasureUsage(Map.of(live1, 256L, live2, 256L));
+        assertFalse(failedMerged.gc().isClean());
+        assertEquals(1, failedMerged.gc().failedFiles());
+        assertTrue(Files.exists(root.resolve(stuckOrphan)));
+        assertEquals(256L + 256L + 512L + Files.size(root.resolve("index.db")),
+                failedMerged.usage().totalBytes());
+
+        // blobs 本身为常规文件或存在符号链接目录时 fail-closed
+        Path altRoot = Files.createDirectory(root.resolve("non-dir-blobs"));
+        Files.writeString(altRoot.resolve("blobs"), "not-a-directory");
+        assertThrows(IOException.class, () -> new BlobMaintenance(altRoot).deleteOrphansAndMeasureUsage(Map.of()));
+        assertThrows(IOException.class, () -> RepositoryUsage.read(altRoot, MetadataIndex.empty()));
+
+        // 若当前环境支持创建符号链接，额外校验 blobs/ 内符号链接拦截
+        Path symRoot = Files.createDirectory(root.resolve("sym-blobs"));
+        Files.createDirectories(symRoot.resolve("blobs"));
+        Path targetFile = Files.writeString(symRoot.resolve("outside.txt"), "x");
+        Path symPath = symRoot.resolve("blobs/link.zst");
+        boolean linked = false;
+        try {
+            Files.createSymbolicLink(symPath, targetFile);
+            linked = true;
+        } catch (IOException | UnsupportedOperationException ignored) {
+        }
+        if (linked) {
+            assertThrows(IOException.class, () -> new BlobMaintenance(symRoot).deleteOrphansAndMeasureUsage(Map.of()));
+            assertThrows(IOException.class, () -> RepositoryUsage.read(symRoot, MetadataIndex.empty()));
+        }
+    }
 }

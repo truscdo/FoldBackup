@@ -53,4 +53,70 @@ class BoundedWorkTest {
             }));
         }
     }
+
+    @Test void slowHeadTaskDoesNotStallSubsequentTasksOnOtherWorkers() throws Exception {
+        CountDownLatch headEntered = new CountDownLatch(1);
+        CountDownLatch releaseHead = new CountDownLatch(1);
+        AtomicInteger collectedFast = new AtomicInteger();
+        CountDownLatch fastCollected = new CountDownLatch(5);
+
+        try (var producer = Executors.newSingleThreadExecutor()) {
+            Future<?> run = producer.submit(() -> {
+                try (var work = new BoundedWork<Integer>(BackupResourceBudget.quotaOf(2, 100), value -> {
+                    if (value != 0) {
+                        collectedFast.incrementAndGet();
+                        fastCollected.countDown();
+                    }
+                })) {
+                    work.submit(() -> {
+                        headEntered.countDown();
+                        releaseHead.await();
+                        return 0;
+                    });
+                    assertTrue(headEntered.await(5, TimeUnit.SECONDS));
+                    for (int i = 1; i <= 5; i++) {
+                        int id = i;
+                        work.submit(() -> id);
+                    }
+                    work.finish();
+                } catch (IOException | InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
+            });
+
+            // 窗口容量为 4，若存在队头阻塞，第 5、6 个任务永远无法在 head 释放前提交和完成
+            assertTrue(fastCollected.await(5, TimeUnit.SECONDS),
+                    "other worker must keep draining tasks while head task is blocked");
+            assertEquals(5, collectedFast.get());
+            releaseHead.countDown();
+            run.get(5, TimeUnit.SECONDS);
+        } finally {
+            releaseHead.countDown();
+        }
+    }
+
+    @Test void fastTaskFailurePropagatesImmediatelyWithoutWaitingForBlockedHead() throws Exception {
+        CountDownLatch headEntered = new CountDownLatch(1);
+        CountDownLatch headInterrupted = new CountDownLatch(1);
+        IOException boom = new IOException("fast-task-boom");
+
+        try (var work = new BoundedWork<Integer>(BackupResourceBudget.quotaOf(2, 100), value -> {})) {
+            work.submit(() -> {
+                headEntered.countDown();
+                try {
+                    new CountDownLatch(1).await();
+                } catch (InterruptedException e) {
+                    headInterrupted.countDown();
+                    throw e;
+                }
+                return 0;
+            });
+            assertTrue(headEntered.await(5, TimeUnit.SECONDS));
+            work.submit(() -> {
+                throw boom;
+            });
+            assertSame(boom, assertThrows(IOException.class, work::finish));
+        }
+        assertEquals(0, headInterrupted.getCount(), "closing BoundedWork after fast failure must interrupt blocked head");
+    }
 }

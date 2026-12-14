@@ -1,13 +1,19 @@
 package io.github.truscdo.foldbackup.core.store;
 
 import io.github.truscdo.foldbackup.core.LogUtil;
+import io.github.truscdo.foldbackup.core.cleanup.RepositoryUsage;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.LinkOption;
 import java.io.UncheckedIOException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -24,6 +30,9 @@ public class BlobMaintenance {
             return scanComplete && failedFiles == 0;
         }
     }
+
+    /** 单趟合并清理孤儿副本与核验仓库用量的联合结果。 */
+    public record CleanupAndUsage(GcResult gc, RepositoryUsage usage) {}
 
     private static final LogUtil LOG = LogUtil.getLogger(BlobMaintenance.class);
 
@@ -55,33 +64,159 @@ public class BlobMaintenance {
             return new GcResult(0, 0, 0, Files.notExists(blobsDir));
         }
 
-        int deleted = 0;
-        int failed = 0;
-        long reclaimed = 0;
-        boolean complete = true;
-        try (var files = Files.walk(blobsDir)) {
-            for (Path file : (Iterable<Path>) files::iterator) {
-                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
-                String relPath = rootDir.relativize(file).toString().replace('\\', '/');
-                if (!active.contains(relPath)) {
-                    try {
-                        long size = Files.size(file);
-                        long nextReclaimed = Math.addExact(reclaimed, size);
-                        if (deleteOrphan(file)) {
-                            deleted++;
-                            reclaimed = nextReclaimed;
-                        }
-                    } catch (IOException | ArithmeticException e) {
-                        failed++;
-                        LOG.debug("Could not delete orphan blob: {}", relPath);
+        GcCounters counters = new GcCounters();
+        try {
+            Files.walkFileTree(blobsDir, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    if (!attrs.isRegularFile()) return FileVisitResult.CONTINUE;
+                    String relPath = rootDir.relativize(file).toString().replace('\\', '/');
+                    if (!active.contains(relPath)) {
+                        tryDeleteOrphan(file, attrs.size(), relPath, counters);
                     }
+                    return FileVisitResult.CONTINUE;
                 }
-            }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                    counters.complete = false;
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path dir, IOException exc) {
+                    if (exc != null) {
+                        counters.complete = false;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+            });
         } catch (IOException | UncheckedIOException e) {
-            complete = false;
+            counters.complete = false;
             LOG.warn("Failed to walk blob store for orphan scan", e);
         }
-        return new GcResult(deleted, reclaimed, failed, complete);
+        return counters.toResult();
+    }
+
+    /**
+     * 单趟扫描 {@code blobs/}，同时删除无引用孤儿副本并核验存活副本大小与仓库空间占用。
+     */
+    public CleanupAndUsage deleteOrphansAndMeasureUsage(Map<String, Long> expectedBlobSizes) throws IOException {
+        Map<String, Long> expected = expectedBlobSizes != null ? expectedBlobSizes : Collections.emptyMap();
+        Set<String> foundReferenced = new HashSet<>(Math.max(4, expected.size() * 2));
+        GcCounters counters = new GcCounters();
+        long[] blobsBytes = {0L};
+        IOException[] validationError = {null};
+
+        Path blobsDir = rootDir.resolve(RepositoryLayout.BLOBS_DIR);
+        if (!Files.notExists(blobsDir, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(blobsDir)) {
+                throw new IOException("Symbolic blob directory: " + blobsDir);
+            }
+            if (!Files.isDirectory(blobsDir, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Not a regular blob: " + blobsDir);
+            }
+            try {
+                Files.walkFileTree(blobsDir, new SimpleFileVisitor<>() {
+                    @Override
+                    public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                        if (attrs.isSymbolicLink() && validationError[0] == null) {
+                            validationError[0] = new IOException("Symbolic blob directory: " + dir);
+                            return FileVisitResult.SKIP_SUBTREE;
+                        }
+                        return FileVisitResult.CONTINUE;
+                    }
+
+                    @Override
+                    public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                        if (!attrs.isRegularFile()) {
+                            if (validationError[0] == null) {
+                                validationError[0] = new IOException("Not a regular blob: " + file);
+                            }
+                            return FileVisitResult.CONTINUE;
+                        }
+                        String relPath = rootDir.relativize(file).toString().replace('\\', '/');
+                        Long expectedSize = expected.get(relPath);
+                        if (expectedSize != null) {
+                            if (expectedSize != attrs.size() && validationError[0] == null) {
+                                validationError[0] = new IOException(
+                                        "Blob size differs from snapshot metadata: " + relPath);
+                            }
+                            foundReferenced.add(relPath);
+                            blobsBytes[0] = safeAdd(blobsBytes[0], attrs.size(), validationError);
+                        } else if (!tryDeleteOrphan(file, attrs.size(), relPath, counters)) {
+                            blobsBytes[0] = safeAdd(blobsBytes[0], attrs.size(), validationError);
+                        }
+                        return FileVisitResult.CONTINUE;
+                    }
+
+                    @Override
+                    public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                        counters.complete = false;
+                        return FileVisitResult.CONTINUE;
+                    }
+
+                    @Override
+                    public FileVisitResult postVisitDirectory(Path dir, IOException exc) {
+                        if (exc != null) {
+                            counters.complete = false;
+                        }
+                        return FileVisitResult.CONTINUE;
+                    }
+                });
+            } catch (UncheckedIOException e) {
+                throw e.getCause() != null ? e.getCause() : new IOException("Cannot measure repository usage", e);
+            }
+        }
+
+        if (validationError[0] != null) {
+            throw validationError[0];
+        }
+        for (String path : expected.keySet()) {
+            if (!foundReferenced.contains(path)) {
+                throw new IOException("Missing referenced blob: " + path);
+            }
+        }
+        RepositoryUsage usage = RepositoryUsage.fromBlobsBytes(rootDir, blobsBytes[0]);
+        return new CleanupAndUsage(counters.toResult(), usage);
+    }
+
+    private static long safeAdd(long total, long delta, IOException[] errorHolder) {
+        try {
+            return Math.addExact(total, delta);
+        } catch (ArithmeticException e) {
+            if (errorHolder[0] == null) {
+                errorHolder[0] = new IOException("Cannot measure repository usage", e);
+            }
+            return total;
+        }
+    }
+
+    private boolean tryDeleteOrphan(Path file, long size, String relPath, GcCounters counters) {
+        try {
+            long nextReclaimed = Math.addExact(counters.reclaimed, size);
+            if (deleteOrphan(file)) {
+                counters.deleted++;
+                counters.reclaimed = nextReclaimed;
+                return true;
+            }
+            return false;
+        } catch (IOException | ArithmeticException e) {
+            counters.failed++;
+            LOG.debug("Could not delete orphan blob: {}", relPath);
+            return false;
+        }
+    }
+
+    private static final class GcCounters {
+        int deleted;
+        int failed;
+        long reclaimed;
+        boolean complete = true;
+
+        GcResult toResult() {
+            return new GcResult(deleted, reclaimed, failed, complete);
+        }
     }
 
     protected boolean deleteOrphan(Path file) throws IOException {

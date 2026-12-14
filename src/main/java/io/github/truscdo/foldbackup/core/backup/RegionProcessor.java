@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -27,9 +28,9 @@ import java.util.function.Consumer;
  * Scans a Minecraft world directory and produces snapshot region/file entries.
  * <p>
  * Traversal and processing are decoupled by {@link BoundedWork}: files are
- * submitted while the tree is visited, the submission window is bounded, and
- * results are collected by this thread in visit order. No path list, full file,
- * full region or compressed buffer is retained.
+ * submitted while the tree is visited, the in-flight window is bounded, and
+ * results are sorted deterministically by path when finalized. No path list,
+ * full file, full region or compressed buffer is retained.
  * <p>
  * Regions and regular files use source metadata from the latest snapshot for
  * a path fast path, then a path-independent XXH3-128 content identity for blob
@@ -121,6 +122,7 @@ public class RegionProcessor {
         ScanResult result = new ScanResult();
         Map<String, RegionEntry> latestRegions = buildRegionMap(latestSnapshot);
         Map<String, FileEntry> latestFiles = buildFileMap(latestSnapshot);
+        Map<String, Long> verifiedBlobs = new ConcurrentHashMap<>();
         DedupStats stats = new DedupStats(snapshotId, latestSnapshot != null);
         long memory = BackupResourceBudget.memoryBudgetBytes(regionMemoryLimitMB, Runtime.getRuntime().maxMemory(),
                 Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
@@ -176,7 +178,8 @@ public class RegionProcessor {
                         }
                         return FileVisitResult.CONTINUE;
                     }
-                    submitExtraFile(work, file, relative, latestFiles, stats, progressCallback, progressLock);
+                    submitExtraFile(work, file, relative, latestFiles, verifiedBlobs, stats, progressCallback,
+                            progressLock);
                     return FileVisitResult.CONTINUE;
                 }
 
@@ -191,7 +194,7 @@ public class RegionProcessor {
                         buffer.regions.sort(Comparator.comparing(PendingRegion::relative));
                         for (PendingRegion pending : buffer.regions) {
                             submitRegion(work, worldDir, pending.file(), pending.relative(), pending.coords(),
-                                    mccIndex, latestRegions, stats, progressCallback, progressLock);
+                                    mccIndex, latestRegions, verifiedBlobs, stats, progressCallback, progressLock);
                         }
                     }
                     return FileVisitResult.CONTINUE;
@@ -208,7 +211,8 @@ public class RegionProcessor {
 
     private void submitRegion(BoundedWork<ScanResult> work, Path worldDir, Path file, String relative,
             AnvilFormat.RegionCoords coords, McaHasher.MccDirectoryIndex mccIndex,
-            Map<String, RegionEntry> latestRegions, DedupStats stats, Consumer<ScanEvent> progressCallback,
+            Map<String, RegionEntry> latestRegions, Map<String, Long> verifiedBlobs,
+            DedupStats stats, Consumer<ScanEvent> progressCallback,
             Object progressLock) throws IOException {
         emitProgress(progressCallback, progressLock, new ScanEvent.Region(relative));
         work.submit(() -> {
@@ -218,7 +222,8 @@ public class RegionProcessor {
             boolean succeeded = false;
             try {
                 blobStore.checkBackupWrites();
-                RegionOutcome outcome = processRegionFile(worldDir, file, relative, coords, mccIndex, latestRegions, stats);
+                RegionOutcome outcome = processRegionFile(worldDir, file, relative, coords, mccIndex, latestRegions,
+                        verifiedBlobs, stats);
                 partial.addRegion(outcome.entry());
                 if (outcome.changed())
                     partial.changedRegions++;
@@ -240,7 +245,8 @@ public class RegionProcessor {
     }
 
     private void submitExtraFile(BoundedWork<ScanResult> work, Path file, String relative,
-            Map<String, FileEntry> latestFiles, DedupStats stats, Consumer<ScanEvent> progressCallback,
+            Map<String, FileEntry> latestFiles, Map<String, Long> verifiedBlobs,
+            DedupStats stats, Consumer<ScanEvent> progressCallback,
             Object progressLock) throws IOException {
         emitProgress(progressCallback, progressLock, new ScanEvent.File(relative));
         work.submit(() -> {
@@ -250,7 +256,7 @@ public class RegionProcessor {
             boolean succeeded = false;
             try {
                 blobStore.checkBackupWrites();
-                processExtraFile(file, relative, latestFiles, partial, stats);
+                processExtraFile(file, relative, latestFiles, verifiedBlobs, partial, stats);
                 succeeded = true;
             } catch (Exception e) {
                 partial.addError(relative, e);
@@ -295,7 +301,8 @@ public class RegionProcessor {
 
     private RegionOutcome processRegionFile(Path worldDir, Path mcaPath, String relPath,
             AnvilFormat.RegionCoords coords, McaHasher.MccDirectoryIndex mccIndex,
-            Map<String, RegionEntry> latestRegions, DedupStats stats) throws IOException {
+            Map<String, RegionEntry> latestRegions, Map<String, Long> verifiedBlobs,
+            DedupStats stats) throws IOException {
         List<Path> indexedMccs = mccIndex.forRegion(coords.x(), coords.z());
         MetadataSample beforeSample = regionSourceMetadata(worldDir, mcaPath, indexedMccs);
         SourceMetadata before = beforeSample.metadata();
@@ -303,7 +310,7 @@ public class RegionProcessor {
         // 保存已暂停且并发修改由后续 hash 后的 changedDuringRead（afterCheck）兜底，无需二次重读复核
         if (!beforeSample.tainted() && previous != null && !previous.getSourceMetadata().isEmpty()
                 && previous.getSourceMetadata().equals(before)
-                && blobStore.existsPath(previous.getBlobPath())) {
+                && blobExistsCached(previous.getBlobPath(), verifiedBlobs)) {
             stats.metadataHits.increment();
             return RegionOutcome.success(new RegionEntry(relPath, previous.getContentHash(), previous.getBlobPath(),
                     previous.getSizeCompressed(), metadataSize(before), before), false, 0);
@@ -329,7 +336,7 @@ public class RegionProcessor {
         RegionStream.Summary checked = RegionStream.inspect(McaStream.source(mcaPath, mccObserver));
         long hashMs = (System.nanoTime() - start) / 1_000_000;
         String checkedHash = HashUtil.bytesToHex(checked.hash());
-        String existing = findBlobByContentHash(EntryMetadata.Type.REGION, checkedHash);
+        ExistingBlob existing = findExistingBlob(EntryMetadata.Type.REGION, checkedHash, verifiedBlobs);
         stats.checks.increment();
         stats.hashMs.add(hashMs);
         MetadataSample afterCheckSample = regionSourceMetadata(worldDir, mcaPath, indexedMccs);
@@ -340,8 +347,8 @@ public class RegionProcessor {
             stats.hits.increment();
             if (changedDuringRead)
                 LOG.warn("backup_source_changed path={} kind=region action=record_content", quote(relPath));
-            return RegionOutcome.success(new RegionEntry(relPath, checkedHash, existing,
-                    blobStore.size(existing), sourceBytes, changedDuringRead ? SourceMetadata.empty() : afterCheck), true, 0);
+            return RegionOutcome.success(new RegionEntry(relPath, checkedHash, existing.path(),
+                    existing.size(), sourceBytes, changedDuringRead ? SourceMetadata.empty() : afterCheck), true, 0);
         }
         stats.misses.increment();
         start = System.nanoTime();
@@ -362,6 +369,7 @@ public class RegionProcessor {
             if (changed)
                 LOG.warn("backup_source_changed path={} kind=region action=commit_actual", quote(relPath));
             BlobStore.Commit commit = session.commit(actualHash, "lrh");
+            verifiedBlobs.putIfAbsent(commit.path(), commit.size());
             long writeMs = (System.nanoTime() - start) / 1_000_000;
             stats.writeMs.add(writeMs);
             return RegionOutcome.success(new RegionEntry(relPath, actualHash, commit.path(),
@@ -398,14 +406,14 @@ public class RegionProcessor {
     // ──────────────────────────────────────────────
 
     private void processExtraFile(Path file, String relPath,
-            Map<String, FileEntry> latestFiles,
+            Map<String, FileEntry> latestFiles, Map<String, Long> verifiedBlobs,
             ScanResult result, DedupStats stats) throws IOException {
         SourceMetadata before = SourceMetadata.of(relPath, Files.readAttributes(file, BasicFileAttributes.class));
         FileEntry previous = latestFiles.get(relPath);
         // 并发修改竞态由后续 hash 后的 changedDuringRead（afterHash）兜底，无需二次 readAttributes 复核
         if (previous != null && !previous.getSourceMetadata().isEmpty()
                 && previous.getSourceMetadata().equals(before)
-                && blobStore.existsPath(previous.getBlobPath())) {
+                && blobExistsCached(previous.getBlobPath(), verifiedBlobs)) {
             stats.fileMetadataHits.increment();
             result.addFile(new FileEntry(
                     relPath, previous.getSourceHash(), previous.getBlobPath(),
@@ -421,12 +429,12 @@ public class RegionProcessor {
         long size = inspected.length();
         boolean changedDuringRead = !before.equals(afterHash) || size != afterHash.files().get(0).size();
 
-        if (blobStore.exists(hash, "zst")) {
+        ExistingBlob existing = findExistingBlob(EntryMetadata.Type.FILE, hash, verifiedBlobs);
+        if (existing != null) {
             stats.fileHits.increment();
-            long compressedSize = blobStore.size(blobStore.getRelativePath(hash, "zst"));
             result.addFile(new FileEntry(
-                    relPath, hash, blobStore.getRelativePath(hash, "zst"),
-                    compressedSize, size, changedDuringRead ? SourceMetadata.empty() : afterHash));
+                    relPath, hash, existing.path(),
+                    existing.size(), size, changedDuringRead ? SourceMetadata.empty() : afterHash));
             if (changedDuringRead)
                 LOG.warn("backup_source_changed path={} kind=file action=record_content", quote(relPath));
             result.changedFiles++;
@@ -442,6 +450,7 @@ public class RegionProcessor {
             if (changed)
                 LOG.warn("backup_source_changed path={} kind=file action=commit_actual", quote(relPath));
             var commit = session.commit(actual.hash(), "zst");
+            verifiedBlobs.putIfAbsent(commit.path(), commit.size());
             result.addFile(new FileEntry(relPath, actual.hash(), commit.path(), commit.size(), actual.length(),
                     changed ? SourceMetadata.empty() : afterWrite));
             result.changedFiles++;
@@ -451,28 +460,44 @@ public class RegionProcessor {
     }
 
     // ──────────────────────────────────────────────
-    // Content-hash dedup (in-memory, no .lrh read)
+    // Content-hash dedup (verified once per scan)
     // ──────────────────────────────────────────────
 
     McaHasher.FileHash inspectExtraFile(Path file) throws IOException {
         return McaHasher.inspectFile(file);
     }
 
+    private record ExistingBlob(String path, long size) {}
+
+    private boolean blobExistsCached(String blobPath, Map<String, Long> verifiedBlobs) throws IOException {
+        return probeVerifiedBlob(blobPath, verifiedBlobs) >= 0L;
+    }
+
     /**
-     * Look up a stored blob path by entry type + content identity.
-     * <p>
-     * Uses the in-memory {@link MetadataIndex} — no disk I/O.
-     * Returns {@code null} if the index is unavailable or no match is found.
+     * Checks whether a content-addressed blob is present on disk using a single
+     * attribute query, caching verified paths within the active scan.
      */
-    private String findBlobByContentHash(EntryMetadata.Type type, String contentHashHex) {
-        MetadataIndex metadataIndex = indexSupplier.get();
-        if (metadataIndex == null)
+    private ExistingBlob findExistingBlob(EntryMetadata.Type type, String contentHashHex,
+            Map<String, Long> verifiedBlobs) throws IOException {
+        if (type == EntryMetadata.Type.REGION && indexSupplier.get() == null) {
             return null;
-        String path = metadataIndex.findBlobByContentHash(type, contentHashHex);
-        return path != null && blobStore.existsPath(path) ? path
-                : blobStore.exists(contentHashHex, type == EntryMetadata.Type.REGION ? "lrh" : "zst")
-                        ? blobStore.getRelativePath(contentHashHex, type == EntryMetadata.Type.REGION ? "lrh" : "zst")
-                        : null;
+        }
+        String ext = type == EntryMetadata.Type.REGION ? "lrh" : "zst";
+        String path = blobStore.getRelativePath(contentHashHex, ext);
+        long size = probeVerifiedBlob(path, verifiedBlobs);
+        return size >= 0L ? new ExistingBlob(path, size) : null;
+    }
+
+    private long probeVerifiedBlob(String blobPath, Map<String, Long> verifiedBlobs) throws IOException {
+        Long cachedSize = verifiedBlobs.get(blobPath);
+        if (cachedSize != null) {
+            return cachedSize;
+        }
+        long diskSize = blobStore.regularFileSize(blobPath);
+        if (diskSize >= 0L) {
+            verifiedBlobs.putIfAbsent(blobPath, diskSize);
+        }
+        return diskSize;
     }
 
     // ──────────────────────────────────────────────

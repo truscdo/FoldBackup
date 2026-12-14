@@ -321,8 +321,9 @@ public class ArchiveImporter {
             BlobStore.Commit commit = stored.get(file.sourceHash());
             if (commit == null) {
                 String path = blobs.getRelativePath(file.sourceHash(), "zst");
-                commit = blobs.existsPath(path)
-                        ? new BlobStore.Commit(path, blobs.size(path), false)
+                long size = blobs.regularFileSize(path);
+                commit = size >= 0
+                        ? new BlobStore.Commit(path, size, false)
                         : copyFileObject(file, blobs);
                 stored.put(file.sourceHash(), commit);
             }

@@ -166,25 +166,25 @@ public class PoiRollbackIT extends IntegrationTestBase {
         loadChunk(20, CHUNK_Z);
         loadChunk(21, CHUNK_Z);
 
-        // Zone A (chunk [20, CHUNK_Z], X=327..334, Z=Z0+1..Z0+7): Bell A at 328,64,Z0+4.
-        rcon.sendCommand("/fill 327 63 " + (Z0 + 1) + " 334 63 " + (Z0 + 7) + " minecraft:stone");
-        rcon.sendCommand("/fill 327 64 " + (Z0 + 1) + " 334 67 " + (Z0 + 7) + " minecraft:air");
-        rcon.sendCommand("/setblock 328 64 " + (Z0 + 4) + " minecraft:bell");
-        rcon.sendCommand("/summon minecraft:villager 328 64 " + (Z0 + 5)
+        // Zone A (chunk [20, CHUNK_Z], X=330..334, Z=Z0+1..Z0+6): Bell A at 333,64,Z0+2.
+        rcon.sendCommand("/fill 330 63 " + (Z0 + 1) + " 334 63 " + (Z0 + 6) + " minecraft:stone");
+        rcon.sendCommand("/fill 330 64 " + (Z0 + 1) + " 334 67 " + (Z0 + 6) + " minecraft:air");
+        rcon.sendCommand("/setblock 333 64 " + (Z0 + 2) + " minecraft:bell");
+        rcon.sendCommand("/summon minecraft:villager 333 64 " + (Z0 + 3)
                 + " {Tags:[\"poi_entities_old\"],NoAI:1b,NoGravity:1b,Silent:1b,Invulnerable:1b,"
                 + "PersistenceRequired:1b,Brain:{memories:{\"minecraft:meeting_point\":"
-                + "{value:{dimension:\"minecraft:overworld\",pos:[I;328,64," + (Z0 + 4) + "]}}}}}");
+                + "{value:{dimension:\"minecraft:overworld\",pos:[I;333,64," + (Z0 + 2) + "]}}}}}");
         assertTrue(awaitMemory("poi_entities_old", "meeting_point"));
 
-        // Room B (sealed room strictly inside chunk [20, CHUNK_Z], X=321..325, Z=Z0+1..Z0+5): Bell B at 323,64,Z0+3.
-        rcon.sendCommand("/fill 321 63 " + (Z0 + 1) + " 325 63 " + (Z0 + 5) + " minecraft:stone");
-        rcon.sendCommand("/fill 322 64 " + (Z0 + 2) + " 324 66 " + (Z0 + 4) + " minecraft:air");
-        rcon.sendCommand("/fill 321 64 " + (Z0 + 1) + " 325 67 " + (Z0 + 1) + " minecraft:stone");
-        rcon.sendCommand("/fill 321 64 " + (Z0 + 5) + " 325 67 " + (Z0 + 5) + " minecraft:stone");
-        rcon.sendCommand("/fill 321 64 " + (Z0 + 1) + " 321 67 " + (Z0 + 5) + " minecraft:stone");
-        rcon.sendCommand("/fill 325 64 " + (Z0 + 1) + " 325 67 " + (Z0 + 5) + " minecraft:stone");
-        rcon.sendCommand("/fill 321 67 " + (Z0 + 1) + " 325 67 " + (Z0 + 5) + " minecraft:stone");
-        rcon.sendCommand("/setblock 323 64 " + (Z0 + 3) + " minecraft:bell");
+        // Room B (sealed room strictly inside chunk [20, CHUNK_Z], X=320..324, Z=Z0..Z0+4, >=10 Manhattan blocks from Bell A): Bell B at 322,64,Z0+2.
+        rcon.sendCommand("/fill 320 63 " + Z0 + " 324 63 " + (Z0 + 4) + " minecraft:stone");
+        rcon.sendCommand("/fill 321 64 " + (Z0 + 1) + " 323 66 " + (Z0 + 3) + " minecraft:air");
+        rcon.sendCommand("/fill 320 64 " + Z0 + " 324 67 " + Z0 + " minecraft:stone");
+        rcon.sendCommand("/fill 320 64 " + (Z0 + 4) + " 324 67 " + (Z0 + 4) + " minecraft:stone");
+        rcon.sendCommand("/fill 320 64 " + Z0 + " 320 67 " + (Z0 + 4) + " minecraft:stone");
+        rcon.sendCommand("/fill 324 64 " + Z0 + " 324 67 " + (Z0 + 4) + " minecraft:stone");
+        rcon.sendCommand("/fill 320 67 " + Z0 + " 324 67 " + (Z0 + 4) + " minecraft:stone");
+        rcon.sendCommand("/setblock 322 64 " + (Z0 + 2) + " minecraft:bell");
 
         // Room 2 (sealed corridor spanning [20, CHUNK_Z] -> [21, CHUNK_Z], X=322..346, Z=Z0+10..Z0+14): Bell C at 344,64,Z0+12.
         rcon.sendCommand("/fill 322 63 " + (Z0 + 10) + " 346 63 " + (Z0 + 14) + " minecraft:stone");
@@ -198,11 +198,11 @@ public class PoiRollbackIT extends IntegrationTestBase {
 
         String snapshot = doBackup();
 
-        rcon.sendCommand("/setblock 329 64 " + (Z0 + 6) + " minecraft:cartography_table");
+        rcon.sendCommand("/setblock 332 64 " + (Z0 + 5) + " minecraft:cartography_table");
         rcon.sendCommand("/data merge entity @e[tag=poi_entities_old,limit=1] "
                 + "{Brain:{memories:{\"minecraft:meeting_point\":"
-                + "{value:{dimension:\"minecraft:overworld\",pos:[I;323,64," + (Z0 + 3) + "]}}}}}");
-        rcon.sendCommand("/summon minecraft:villager 323 64 " + (Z0 + 4)
+                + "{value:{dimension:\"minecraft:overworld\",pos:[I;322,64," + (Z0 + 2) + "]}}}}}");
+        rcon.sendCommand("/summon minecraft:villager 322 64 " + (Z0 + 3)
                 + " {Tags:[\"poi_entities_bell_b\"],Silent:1b,Invulnerable:1b,PersistenceRequired:1b}");
         assertTrue(awaitMemory("poi_entities_bell_b", "meeting_point"));
         rcon.sendCommand("/data merge entity @e[tag=poi_entities_bell_b,limit=1] {NoAI:1b}");
@@ -213,7 +213,7 @@ public class PoiRollbackIT extends IntegrationTestBase {
         rcon.sendCommand("/data merge entity @e[tag=poi_entities_neighbor,limit=1] {NoAI:1b}");
         rcon.sendCommand("/tp @e[tag=poi_entities_neighbor,limit=1] 326 64 " + (Z0 + 12));
         saveAndWait();
-        assertPoi(20, CHUNK_Z, 323, 64, Z0 + 3, "minecraft:meeting", 31);
+        assertPoi(20, CHUNK_Z, 322, 64, Z0 + 2, "minecraft:meeting", 31);
         assertPoi(21, CHUNK_Z, 344, 64, Z0 + 12, "minecraft:meeting", 31);
 
         String response = rcon.sendCommand(
@@ -224,10 +224,10 @@ public class PoiRollbackIT extends IntegrationTestBase {
         assertTrue(entityExists("poi_entities_old"));
         assertFalse(entityExists("poi_entities_bell_b"));
         assertFalse(entityExists("poi_entities_neighbor"));
-        assertBlock(329, 64, Z0 + 6, "minecraft:cartography_table");
-        assertPoi(20, CHUNK_Z, 329, 64, Z0 + 6, "minecraft:cartographer", 1);
-        assertPoi(20, CHUNK_Z, 328, 64, Z0 + 4, "minecraft:meeting", 31);
-        assertPoi(20, CHUNK_Z, 323, 64, Z0 + 3, "minecraft:meeting", 32);
+        assertBlock(332, 64, Z0 + 5, "minecraft:cartography_table");
+        assertPoi(20, CHUNK_Z, 332, 64, Z0 + 5, "minecraft:cartographer", 1);
+        assertPoi(20, CHUNK_Z, 333, 64, Z0 + 2, "minecraft:meeting", 31);
+        assertPoi(20, CHUNK_Z, 322, 64, Z0 + 2, "minecraft:meeting", 32);
         assertPoi(21, CHUNK_Z, 344, 64, Z0 + 12, "minecraft:meeting", 32);
     }
 

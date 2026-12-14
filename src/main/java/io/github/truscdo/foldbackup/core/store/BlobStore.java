@@ -5,8 +5,11 @@ import io.github.truscdo.foldbackup.core.cleanup.WriteSpaceBudget;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 
 /**
  * Content-addressed blob storage.
@@ -26,24 +29,27 @@ import java.nio.file.StandardCopyOption;
 public class BlobStore {
 
     private final Path rootDir;
-    private volatile WriteSpaceBudget writeBudget;
+    private volatile WriteScope activeScope;
 
     public void checkBackupWrites() throws IOException {
-        WriteSpaceBudget budget = writeBudget;
-        if (budget != null)
-            budget.check();
+        WriteScope scope = activeScope;
+        if (scope != null)
+            scope.budget.checkFailed();
     }
 
     /** 由持有仓库写锁的备份协调器安装，所有 region worker 共用同一预算。 */
     public synchronized WriteScope beginBackupWrites(long indexBytes, long maxBlobBytes) {
-        if (writeBudget != null)
+        if (activeScope != null)
             throw new IllegalStateException("Backup write budget already active");
-        writeBudget = new WriteSpaceBudget(rootDir, indexBytes, maxBlobBytes);
-        return new WriteScope(writeBudget);
+        WriteScope scope = new WriteScope(new WriteSpaceBudget(rootDir, indexBytes, maxBlobBytes));
+        activeScope = scope;
+        return scope;
     }
 
     public final class WriteScope implements AutoCloseable {
         private final WriteSpaceBudget budget;
+        private volatile boolean blobsDirReady;
+        private final long[] bucketMask = new long[4];
 
         private WriteScope(WriteSpaceBudget budget) {
             this.budget = budget;
@@ -55,7 +61,7 @@ public class BlobStore {
 
         @Override
         public void close() {
-            writeBudget = null;
+            activeScope = null;
         }
     }
 
@@ -82,6 +88,20 @@ public class BlobStore {
     }
 
     /**
+     * Return the size of an existing regular blob file, or {@code -1L} if absent
+     * or not a regular file.
+     */
+    public long regularFileSize(String blobPath) throws IOException {
+        Path fullPath = rootDir.resolve(blobPath);
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(fullPath, BasicFileAttributes.class);
+            return attrs.isRegularFile() ? attrs.size() : -1L;
+        } catch (NoSuchFileException | NotDirectoryException e) {
+            return -1L;
+        }
+    }
+
+    /**
      * Store a pre-compressed .lrh blob.
      *
      * @param hash    XXH3-128 content hash of the Region
@@ -103,18 +123,56 @@ public class BlobStore {
         try {
             writeAtomicChecked(destination, data);
         } catch (IOException e) {
-            WriteSpaceBudget budget = writeBudget;
-            if (budget != null)
-                budget.fail(e);
+            WriteScope scope = activeScope;
+            if (scope != null)
+                scope.budget.fail(e);
             throw e;
         }
     }
 
     private WriteSpaceBudget activeOrFallbackBudget() throws IOException {
-        WriteSpaceBudget active = writeBudget;
-        if (active != null) return active;
+        WriteScope scope = activeScope;
+        if (scope != null) return scope.budget;
         Path index = rootDir.resolve(RepositoryLayout.INDEX_FILE);
         return new WriteSpaceBudget(rootDir, Files.exists(index) ? Files.size(index) : 0, 0);
+    }
+
+    private void ensureBlobsDir(WriteScope scope, Path pending) throws IOException {
+        if (scope == null) {
+            Files.createDirectories(pending);
+            return;
+        }
+        if (scope.blobsDirReady) {
+            return;
+        }
+        synchronized (BlobStore.this) {
+            if (!scope.blobsDirReady) {
+                Files.createDirectories(pending);
+                scope.blobsDirReady = true;
+            }
+        }
+    }
+
+    private static void ensureBucketDirLocked(WriteScope scope, Path bucketDir, int bucket) throws IOException {
+        if (scope == null || bucket < 0) {
+            Files.createDirectories(bucketDir);
+            return;
+        }
+        int word = bucket >>> 6;
+        long bit = 1L << (bucket & 63);
+        if ((scope.bucketMask[word] & bit) == 0L) {
+            Files.createDirectories(bucketDir);
+            scope.bucketMask[word] |= bit;
+        }
+    }
+
+    private static int parseHexBucket(String hash) {
+        if (hash == null || hash.length() < 2) {
+            return -1;
+        }
+        int hi = Character.digit(hash.charAt(0), 16);
+        int lo = Character.digit(hash.charAt(1), 16);
+        return (hi < 0 || lo < 0) ? -1 : (hi << 4) | lo;
     }
 
     private static boolean moveIntoPlace(Path source, Path destination) throws IOException {
@@ -226,16 +284,20 @@ public class BlobStore {
     public final class WriteSession implements AutoCloseable {
         private final Path temp;
         private final java.nio.channels.FileChannel file;
+        private final WriteScope scope;
         private final WriteSpaceBudget budget;
         private boolean closed;
+        private long pos;
+        private long size;
         private final java.nio.channels.SeekableByteChannel channel;
 
         private WriteSession() throws IOException {
-            budget = activeOrFallbackBudget();
+            scope = activeScope;
+            budget = scope != null ? scope.budget : activeOrFallbackBudget();
             Path pending = rootDir.resolve(RepositoryLayout.BLOBS_DIR);
             Path created = null;
             try {
-                Files.createDirectories(pending);
+                ensureBlobsDir(scope, pending);
                 budget.beginBlob();
                 created = Files.createTempFile(pending, "stream-", RepositoryLayout.WIP_SUFFIX);
                 file = java.nio.channels.FileChannel.open(created, java.nio.file.StandardOpenOption.WRITE,
@@ -251,10 +313,15 @@ public class BlobStore {
                 public int write(ByteBuffer src) throws IOException {
                     try {
                         io.github.truscdo.foldbackup.core.format.StreamIo.checkCancelled();
-                        long end = Math.addExact(file.position(), src.remaining());
-                        long size = file.size();
-                        budget.beforeBlock(Math.max(end, size), Math.max(0, end - size));
-                        return file.write(src);
+                        long end = Math.addExact(pos, src.remaining());
+                        long nextSize = Math.max(end, size);
+                        budget.beforeBlock(nextSize, Math.max(0L, end - size));
+                        int written = file.write(src);
+                        pos += written;
+                        if (pos > size) {
+                            size = pos;
+                        }
+                        return written;
                     } catch (IOException e) {
                         budget.fail(e);
                         throw e;
@@ -262,24 +329,33 @@ public class BlobStore {
                 }
 
                 public int read(ByteBuffer dst) throws IOException {
-                    return file.read(dst);
+                    int n = file.read(dst);
+                    if (n > 0) {
+                        pos += n;
+                    }
+                    return n;
                 }
 
-                public long position() throws IOException {
-                    return file.position();
+                public long position() {
+                    return pos;
                 }
 
                 public java.nio.channels.SeekableByteChannel position(long p) throws IOException {
                     file.position(p);
+                    pos = p;
                     return this;
                 }
 
-                public long size() throws IOException {
-                    return file.size();
+                public long size() {
+                    return size;
                 }
 
                 public java.nio.channels.SeekableByteChannel truncate(long n) throws IOException {
                     file.truncate(n);
+                    size = Math.min(size, n);
+                    if (pos > size) {
+                        pos = size;
+                    }
                     return this;
                 }
 
@@ -308,15 +384,33 @@ public class BlobStore {
                 io.github.truscdo.foldbackup.core.format.IoBudget.call(() -> { file.force(true); return null; });
                 file.close();
                 Path destination = getPath(hash, extension);
+                int bucket = parseHexBucket(hash);
                 synchronized (BlobStore.this) {
-                    budget.check();
-                    Files.createDirectories(destination.getParent());
-                    boolean created = !Files.exists(destination) && moveIntoPlace(temp, destination);
-                    return new Commit(getRelativePath(hash, extension), Files.size(destination), created);
+                    budget.checkCommitSpace();
+                    ensureBucketDirLocked(scope, destination.getParent(), bucket);
+                    boolean created = moveCommitTemp(destination, bucket);
+                    long committedSize = created ? size : Files.size(destination);
+                    return new Commit(getRelativePath(hash, extension), committedSize, created);
                 }
             } catch (IOException e) {
                 budget.fail(e);
                 throw e;
+            }
+        }
+
+        private boolean moveCommitTemp(Path destination, int bucket) throws IOException {
+            if (Files.exists(destination)) {
+                return false;
+            }
+            try {
+                return moveIntoPlace(temp, destination);
+            } catch (NoSuchFileException missingDir) {
+                if (scope != null && bucket >= 0) {
+                    scope.bucketMask[bucket >>> 6] &= ~(1L << (bucket & 63));
+                    ensureBucketDirLocked(scope, destination.getParent(), bucket);
+                    return !Files.exists(destination) && moveIntoPlace(temp, destination);
+                }
+                throw missingDir;
             }
         }
 

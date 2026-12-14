@@ -110,4 +110,80 @@ class StreamingRegionTest {
         assertNotNull(AnvilTestSupport.readRegionAnvil(mca).getChunk(0));
         assertNull(AnvilTestSupport.readRegionAnvil(mca).getChunk(1));
     }
+
+    @Test void reusesInflaterAcrossEmptyLargeInlineAndExternalMccChunksAndRejectsTruncated() throws Exception {
+        byte[] medium = new byte[120000];
+        new java.util.Random(7).nextBytes(medium);
+        byte[] external = new byte[1_200_000];
+        new java.util.Random(9).nextBytes(external);
+
+        Region region = new Region(0, 0, 0);
+        region.setChunk(0, new ChunkData(new byte[0], 0, 0));
+        region.setChunk(5, new ChunkData(new byte[] { 1, 2, 3, 4 }, 5, 0));
+        region.setChunk(10, new ChunkData(medium, 10, 0));
+        region.setChunk(20, new ChunkData(external, 20, 0));
+        region.setTimestamp(20, 999);
+
+        Path mca = temp.resolve("mixed/r.0.0.mca");
+        AnvilTestSupport.writeRegionAnvil(mca, region, 6);
+        assertTrue(Files.exists(mca.getParent().resolve("c.20.0.mcc")));
+
+        var expected = RegionStream.inspect(RegionStream.of(region));
+        var actual = RegionStream.inspect(McaStream.source(mca));
+        assertTrue(expected.same(actual));
+        assertArrayEquals(new byte[0], McaStream.readSlot(mca, 0));
+        assertArrayEquals(new byte[] { 1, 2, 3, 4 }, McaStream.readSlot(mca, 5));
+        assertArrayEquals(medium, McaStream.readSlot(mca, 10));
+        assertArrayEquals(external, McaStream.readSlot(mca, 20));
+        assertNull(McaStream.readSlot(mca, 1));
+
+        // 截断最后一个内联区块，验证仍精确抛出 EOFException
+        Region smallOnly = new Region(0, 0, 0);
+        smallOnly.setChunk(0, new ChunkData(medium, 0, 0));
+        Path smallMca = temp.resolve("small/r.0.0.mca");
+        AnvilTestSupport.writeRegionAnvil(smallMca, smallOnly, 6);
+        byte[] smallBytes = Files.readAllBytes(smallMca);
+        Path truncatedMca = temp.resolve("truncated/r.0.0.mca");
+        Files.createDirectories(truncatedMca.getParent());
+        Files.write(truncatedMca, java.util.Arrays.copyOf(smallBytes, smallBytes.length - 4100));
+        assertThrows(EOFException.class, () -> RegionStream.inspect(McaStream.source(truncatedMca)));
+
+        // 外部 .mcc 截断抛 EOFException；损坏 zlib 抛 ZipException；非法头长/压缩类型抛 IOException
+        Path mccTruncatedDir = temp.resolve("mcc-trunc");
+        Path mccTruncatedMca = mccTruncatedDir.resolve("r.0.0.mca");
+        Region extOnly = new Region(0, 0, 0);
+        extOnly.setChunk(0, new ChunkData(external, 0, 0));
+        AnvilTestSupport.writeRegionAnvil(mccTruncatedMca, extOnly, 6);
+        Path mccFile = mccTruncatedDir.resolve("c.0.0.mcc");
+        byte[] mccBytes = Files.readAllBytes(mccFile);
+        Files.write(mccFile, java.util.Arrays.copyOf(mccBytes, mccBytes.length / 2));
+        assertThrows(EOFException.class, () -> RegionStream.inspect(McaStream.source(mccTruncatedMca)));
+
+        byte[] corruptMcc = mccBytes.clone();
+        corruptMcc[5] ^= (byte) 0xff;
+        corruptMcc[6] ^= (byte) 0xff;
+        Files.write(mccFile, corruptMcc);
+        assertThrows(java.util.zip.ZipException.class, () -> RegionStream.inspect(McaStream.source(mccTruncatedMca)));
+
+        byte[] corruptInline = smallBytes.clone();
+        int chunkOffset = (ByteBuffer.wrap(corruptInline).getInt(0) >>> 8) * AnvilFormat.ANVIL_SECTOR;
+        corruptInline[chunkOffset + 7] ^= (byte) 0xff;
+        corruptInline[chunkOffset + 8] ^= (byte) 0xff;
+        Path badZlibMca = temp.resolve("bad-zlib/r.0.0.mca");
+        Files.createDirectories(badZlibMca.getParent());
+        Files.write(badZlibMca, corruptInline);
+        assertThrows(java.util.zip.ZipException.class, () -> RegionStream.inspect(McaStream.source(badZlibMca)));
+
+        byte[] badType = smallBytes.clone();
+        badType[chunkOffset + 4] = 3;
+        Files.write(badZlibMca, badType);
+        IOException typeErr = assertThrows(IOException.class, () -> RegionStream.inspect(McaStream.source(badZlibMca)));
+        assertTrue(typeErr.getMessage().contains("Unimplemented compression type 3"));
+
+        byte[] zeroLen = smallBytes.clone();
+        ByteBuffer.wrap(zeroLen).putInt(chunkOffset, 0);
+        Files.write(badZlibMca, zeroLen);
+        IOException lenErr = assertThrows(IOException.class, () -> RegionStream.inspect(McaStream.source(badZlibMca)));
+        assertTrue(lenErr.getMessage().contains("Invalid Anvil record length"));
+    }
 }

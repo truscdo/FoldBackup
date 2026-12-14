@@ -63,9 +63,11 @@ final class SnapshotBaseline implements Baseline {
 
     @Override
     public RegionObject regionObject(String contentHash) throws IOException {
-        String path = presentRegion(contentHash);
+        String path = regionBlobs.get(contentHash);
         if (path == null) return null;
-        return RegionObject.of(() -> blobs.open(path), blobs.size(path));
+        long size = blobs.regularFileSize(path);
+        if (size < 0) return null;
+        return RegionObject.of(() -> blobs.open(path), size);
     }
 
     @Override
@@ -89,8 +91,7 @@ final class SnapshotBaseline implements Baseline {
     @Override
     public long fileObjectSize(String sourceHash) throws IOException {
         String path = fileBlobs.get(sourceHash);
-        if (path == null || !blobs.existsPath(path)) return -1;
-        return blobs.size(path);
+        return path == null ? -1 : blobs.regularFileSize(path);
     }
 
     /** 清单中登记且文件仍在的 Region blob 相对路径；否则 null。 */

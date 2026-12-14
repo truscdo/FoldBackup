@@ -13,12 +13,17 @@ public final class StreamIo {
     }
     public static byte[] read(SeekableByteChannel channel, int length) throws IOException {
         byte[] bytes = new byte[length];
-        ByteBuffer b = ByteBuffer.wrap(bytes);
+        readFully(channel, bytes, 0, length);
+        return bytes;
+    }
+
+    /** Reads exactly {@code length} bytes into {@code dst} starting at {@code offset}. */
+    public static void readFully(SeekableByteChannel channel, byte[] dst, int offset, int length) throws IOException {
+        ByteBuffer b = ByteBuffer.wrap(dst, offset, length);
         while (b.hasRemaining()) {
             checkCancelled();
             if (IoBudget.call(() -> channel.read(b)) < 0) throw new EOFException();
         }
-        return bytes;
     }
     public static InputStream limited(InputStream in, long length) {
         return new FilterInputStream(in) {

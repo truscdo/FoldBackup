@@ -343,9 +343,44 @@ public class SnapshotStore {
         // 移除全部待淘汰快照后，统一仅执行唯一一次热冷联合 GC 与编码压缩
         SaveResult[] resultHolder = new SaveResult[] { SaveResult.NONE };
         boolean softQuotaAllowed = allowCapacityOverLimit;
-        removeAndCommit(stage, expiredEpochs, manifest,
-                plan != null ? gc -> resultHolder[0] = verifyCleanup(retentionPolicy, plan, gc, softQuotaAllowed) : null);
+        boolean skipPostCommitBlobWalk = expiredEpochs.isEmpty()
+                && cleanup != null
+                && cleanup.usage().unreferencedFiles() == 0
+                && !overridesDeleteOrphansDetailed();
+        PostCommitHandler postCommit = plan != null
+                ? () -> {
+                    BlobMaintenance.GcResult gc;
+                    RepositoryUsage verifiedUsage;
+                    if (skipPostCommitBlobWalk) {
+                        gc = new BlobMaintenance.GcResult(0, 0, 0, true);
+                        verifiedUsage = RepositoryUsage.fromBlobsBytes(backupRoot, cleanup.usage().blobsBytes());
+                    } else if (!overridesDeleteOrphansDetailed()) {
+                        BlobMaintenance.CleanupAndUsage merged =
+                                blobMaintenance.deleteOrphansAndMeasureUsage(metadataIndex.collectLiveBlobSizes());
+                        gc = logGcResult(merged.gc());
+                        verifiedUsage = merged.usage();
+                    } else {
+                        gc = collectGarbageDetailedLocked();
+                        verifiedUsage = RepositoryUsage.read(backupRoot, metadataIndex);
+                    }
+                    resultHolder[0] = verifyCleanup(retentionPolicy, plan, gc, verifiedUsage, softQuotaAllowed);
+                    return gc;
+                }
+                : null;
+        removeAndCommit(stage, expiredEpochs, manifest, postCommit);
         return resultHolder[0];
+    }
+
+    private boolean overridesDeleteOrphansDetailed() {
+        if (blobMaintenance.getClass() == BlobMaintenance.class) {
+            return false;
+        }
+        try {
+            return blobMaintenance.getClass().getMethod("deleteOrphansDetailed", java.util.Set.class)
+                    .getDeclaringClass() != BlobMaintenance.class;
+        } catch (NoSuchMethodException e) {
+            return true;
+        }
     }
 
     private static int countPinnedSnapshots(List<SnapshotHeader> headers) {
@@ -389,14 +424,16 @@ public class SnapshotStore {
     }
 
     private record CleanupAssessment(
-            SnapshotCleanupPlanner.Plan plan, long freeAfterCommit, MetadataIndex planningView) {}
+            SnapshotCleanupPlanner.Plan plan, long freeAfterCommit, MetadataIndex planningView,
+            RepositoryUsage.DetailedUsage usage) {}
 
     private CleanupAssessment planCleanup(
             IndexV2Compactor.WriteStage stage, RetentionPolicy policy,
             long newEntryCount, long newSnapshotEpoch) throws IOException {
         if (policy == null || !policy.hasActiveRules()) return null;
         MetadataIndex planningView = stage.buildPlanningView();
-        RepositoryUsage usage = RepositoryUsage.read(backupRoot, planningView);
+        RepositoryUsage.DetailedUsage detailed = RepositoryUsage.readDetailed(backupRoot, planningView);
+        RepositoryUsage usage = detailed.usage();
         long conservativeDelta = Math.max(256L, Math.multiplyExact(newEntryCount, 64L));
         long estNextIndexBytes = Math.addExact(usage.indexBytes(), conservativeDelta);
         long plannedBytes = Math.addExact(usage.totalBytes() - usage.indexBytes(), estNextIndexBytes);
@@ -405,13 +442,14 @@ public class SnapshotStore {
                 policy.plan(planningView, plannedBytes, freeAfterCommit,
                         System.currentTimeMillis() / 1000L, newSnapshotEpoch, ZoneId.systemDefault()),
                 freeAfterCommit,
-                planningView);
+                planningView,
+                detailed);
     }
 
     private SaveResult verifyCleanup(RetentionPolicy policy, SnapshotCleanupPlanner.Plan plan,
-                                     BlobMaintenance.GcResult gc, boolean allowCapacityOverLimit) throws IOException {
+                                     BlobMaintenance.GcResult gc, RepositoryUsage usage,
+                                     boolean allowCapacityOverLimit) throws IOException {
         if (plan == null) return SaveResult.NONE;
-        RepositoryUsage usage = RepositoryUsage.read(backupRoot, metadataIndex);
         var headers = metadataIndex.getSnapshotHeaders();
         long oldest = headers.stream().mapToLong(SnapshotHeader::epochSeconds).min().orElse(0);
         long newest = headers.stream().mapToLong(SnapshotHeader::epochSeconds).max().orElse(0);
@@ -439,15 +477,15 @@ public class SnapshotStore {
     }
 
     @FunctionalInterface
-    private interface PostCommitCheck {
-        void check(BlobMaintenance.GcResult gc) throws IOException;
+    private interface PostCommitHandler {
+        BlobMaintenance.GcResult run() throws IOException;
     }
 
     private BlobMaintenance.GcResult removeAndCommit(
             IndexV2Compactor.WriteStage stage,
             Collection<Long> epochsToRemove,
             SnapshotManifest committedManifest,
-            PostCommitCheck postCommit
+            PostCommitHandler postCommit
     ) throws IOException {
         for (long epoch : epochsToRemove) {
             stage.removeSnapshot(epoch);
@@ -456,11 +494,10 @@ public class SnapshotStore {
             commitStage(stage);
         }
         try {
-            BlobMaintenance.GcResult gc = collectGarbageDetailedLocked();
             if (postCommit != null) {
-                postCommit.check(gc);
+                return postCommit.run();
             }
-            return gc;
+            return collectGarbageDetailedLocked();
         } catch (IOException | RuntimeException e) {
             if (committedManifest != null) {
                 throw new CommittedCleanupException(
@@ -516,7 +553,10 @@ public class SnapshotStore {
     }
 
     private BlobMaintenance.GcResult collectGarbageDetailedLocked() {
-        BlobMaintenance.GcResult result = blobMaintenance.deleteOrphansDetailed(metadataIndex.collectAllBlobPaths());
+        return logGcResult(blobMaintenance.deleteOrphansDetailed(metadataIndex.collectAllBlobPaths()));
+    }
+
+    private static BlobMaintenance.GcResult logGcResult(BlobMaintenance.GcResult result) {
         if (!result.isClean())
             LOG.warn("Blob GC incomplete: {}", result);
         else if (result.deletedFiles() > 0)

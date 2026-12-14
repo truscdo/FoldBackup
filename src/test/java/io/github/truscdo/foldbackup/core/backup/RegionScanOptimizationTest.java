@@ -270,4 +270,103 @@ class RegionScanOptimizationTest {
         SnapshotManifest.Summary summary2 = SnapshotManifest.Summary.summarize(scan2.getRegions(), scan2.getFiles());
         assertEquals(size0 + size1, summary2.getTotalUncompressedBytes());
     }
+
+    @Test
+    void sameScanIdenticalExtraFilesCompressOnceAndSortDeterministically() throws Exception {
+        Path world = Files.createDirectory(temp.resolve("world-same-scan-dedup"));
+        Files.createDirectories(world.resolve("z"));
+        Files.createDirectories(world.resolve("a"));
+        Files.createDirectories(world.resolve("region"));
+        Files.writeString(world.resolve("z/dup1.dat"), "identical-payload");
+        Files.writeString(world.resolve("a/dup2.dat"), "identical-payload");
+        Files.writeString(world.resolve("m.dat"), "unique-payload");
+        AnvilTestSupport.writeRegionAnvil(world.resolve("region/r.1.0.mca"), region(1, 0, (byte) 2), 6);
+        AnvilTestSupport.writeRegionAnvil(world.resolve("region/r.0.0.mca"), region(0, 0, (byte) 1), 6);
+
+        var sessionsOpened = new java.util.concurrent.atomic.AtomicInteger();
+        Path storeDir = Files.createDirectory(temp.resolve("store-same-scan-dedup"));
+        BlobStore blobs = new BlobStore(storeDir, 6) {
+            @Override
+            public WriteSession newWriteSession() throws IOException {
+                sessionsOpened.incrementAndGet();
+                return super.newWriteSession();
+            }
+        };
+
+        var scan = new RegionProcessor(blobs, 6, new MetadataIndex(), BackupFilter.defaults(), 1, 0)
+                .scanWorld(world, null);
+        assertTrue(scan.getErrors().isEmpty(), scan.getErrors().toString());
+        // 2 个同内容非 region 文件 + 1 个独有文件 + 2 个 region -> 只应打开 4 次 WriteSession
+        assertEquals(4, sessionsOpened.get());
+        assertEquals(List.of("a/dup2.dat", "m.dat", "z/dup1.dat"),
+                scan.getFiles().stream().map(FileEntry::getFilename).toList());
+        assertEquals(List.of("region/r.0.0.mca", "region/r.1.0.mca"),
+                scan.getRegions().stream().map(RegionEntry::getFilename).toList());
+        assertEquals(scan.getFiles().get(0).getBlobPath(), scan.getFiles().get(2).getBlobPath());
+    }
+
+    @Test
+    void sameScanIdenticalRegionsAndFastPathSharedBlobsAvoidDuplicateDiskQueries() throws Exception {
+        Path world = Files.createDirectory(temp.resolve("world-shared-cache"));
+        Path regionDir = Files.createDirectory(world.resolve("region"));
+        AnvilTestSupport.writeRegionAnvil(regionDir.resolve("r.0.0.mca"), new Region(0, 0, 0), 6);
+        AnvilTestSupport.writeRegionAnvil(regionDir.resolve("r.0.1.mca"), new Region(0, 1, 0), 6);
+        Files.writeString(world.resolve("a.dat"), "shared-file-bytes");
+        Files.writeString(world.resolve("b.dat"), "shared-file-bytes");
+
+        Path storeDir = Files.createDirectory(temp.resolve("store-shared-cache"));
+        var snapshotStore = new SnapshotStore(storeDir);
+        snapshotStore.ensureInitialized();
+
+        var sessionsOpened = new java.util.concurrent.atomic.AtomicInteger();
+        var regularSizeQueries = new java.util.concurrent.atomic.AtomicInteger();
+        BlobStore blobs = new BlobStore(storeDir, 6) {
+            @Override
+            public WriteSession newWriteSession() throws IOException {
+                sessionsOpened.incrementAndGet();
+                return super.newWriteSession();
+            }
+
+            @Override
+            public long regularFileSize(String blobPath) throws IOException {
+                regularSizeQueries.incrementAndGet();
+                return super.regularFileSize(blobPath);
+            }
+        };
+
+        var processor = new RegionProcessor(snapshotStore::getIndex, blobs, 6, BackupFilter.defaults(), 1, 0);
+        var scan1 = processor.scanWorld(world, null);
+        assertTrue(scan1.getErrors().isEmpty(), scan1.getErrors().toString());
+        // 2 个相同空 region + 2 个相同非 region 文件 -> 各自只写入 1 次
+        assertEquals(2, sessionsOpened.get());
+        assertEquals(scan1.getRegions().get(0).getBlobPath(), scan1.getRegions().get(1).getBlobPath());
+        assertEquals(scan1.getFiles().get(0).getBlobPath(), scan1.getFiles().get(1).getBlobPath());
+
+        SnapshotManifest manifest = new SnapshotManifest("S-20260911_100000", 2000L, "world");
+        scan1.populateManifest(manifest);
+        snapshotStore.saveSnapshot(manifest);
+
+        // 增量快路径：4 个条目共享 2 个 blobPath，每条路径只应向磁盘查询 1 次属性
+        regularSizeQueries.set(0);
+        var scan2 = processor.scanWorld(world, snapshotStore.loadLatestSnapshot());
+        assertTrue(scan2.getErrors().isEmpty(), scan2.getErrors().toString());
+        assertEquals(2, scan2.unchangedRegions);
+        assertEquals(2, scan2.unchangedFiles);
+        assertEquals(2, sessionsOpened.get());
+        assertEquals(2, regularSizeQueries.get(),
+                "shared blob paths in fast path must hit scan-local cache after first stat");
+
+        // 显式注入 null MetadataIndex supplier 时，region 不复用历史内容索引而重压缩，普通文件仍从磁盘查重
+        var nullIndexProcessor = new RegionProcessor(() -> null, blobs, 6, BackupFilter.defaults(), 1, 0);
+        // 仅修改 mtime 让快路径失效
+        Files.setLastModifiedTime(regionDir.resolve("r.0.0.mca"),
+                java.nio.file.attribute.FileTime.fromMillis(999_000L));
+        Files.setLastModifiedTime(world.resolve("a.dat"),
+                java.nio.file.attribute.FileTime.fromMillis(999_000L));
+        int sessionsBeforeNullScan = sessionsOpened.get();
+        var nullScan = nullIndexProcessor.scanWorld(world, snapshotStore.loadLatestSnapshot());
+        assertTrue(nullScan.getErrors().isEmpty(), nullScan.getErrors().toString());
+        // r.0.0.mca 因 null 索引重新打开 WriteSession，同轮第二个空 region r.0.1.mca 在 fast path 命中；a.dat 查盘命中
+        assertEquals(sessionsBeforeNullScan + 1, sessionsOpened.get());
+    }
 }
