@@ -327,7 +327,7 @@ monthly = 12
 
 **Recommended tiers and snapshot count upper bounds (measured at the default `scheduling.intervalMinutes = 30`):**
 
-> The upper bounds below assume **24/7 continuous online activity** (48 backups per day) and exclude `PIN` snapshots. Because FoldBackup accumulates player online time, most worlds will not reach these ceilings (`POWER` often holds around half the ceiling when players are online a few hours a day; `GFS` skips idle periods, so long-term quotas still fill up over time). `PIN` snapshots are kept additionally outside the thinning quota; if `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` hard limits are exceeded, hard-limit cleanup still continues evicting from the oldest unprotected snapshots.
+> The upper bounds below assume **24/7 continuous online activity** (48 backups per day) and exclude `PIN` snapshots. Because FoldBackup accumulates player online time, most worlds will not reach these ceilings (`POWER` often holds around half the ceiling when players are online a few hours a day; `GFS` skips idle periods, so long-term quotas still fill up over time). If `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` hard limits are exceeded, hard-limit cleanup still continues evicting from the oldest unprotected snapshots.
 
 **`POWER` recommended tiers:**
 
@@ -421,7 +421,7 @@ The configuration file is located at `config/foldbackup-server.toml` in the work
 | `general.compressionLevel` | `6` | Zstd compression level, from 1 to 22 |
 | `scheduling.intervalMinutes` | `30` | Accumulated player online time between automatic backups, in minutes |
 | `scheduling.minIntervalMinutes` | `10` | Minimum wall-clock time between backups, in minutes |
-| `scheduling.savePauseStallSeconds` | `300` | Abort the backup and restore world auto-saving when the world scan makes no progress for this long; 0 disables the check |
+| `scheduling.savePauseStallSeconds` | `300` | Abort the backup and restore world auto-saving when the world scan makes no progress for this many seconds; 0 disables the check |
 | `scheduling.backupOnStart` | `false` | Back up on startup |
 | `scheduling.backupOnStop` | `false` | Back up on shutdown |
 | `retention.enabled` | `true` | Enable automatic cleanup (including active thinning and age, size, and free-space limits) |
@@ -440,7 +440,7 @@ The configuration file is located at `config/foldbackup-server.toml` in the work
 | `retention.thinning.gfs.weekly` | `8` | `GFS` mode: divide by natural weeks (Monday-start) and keep the latest 1 snapshot for each week with snapshots, retaining the newest N; 0 disables this tier |
 | `retention.thinning.gfs.monthly` | `12` | `GFS` mode: divide by natural months and keep the latest 1 snapshot for each month with snapshots, retaining the newest N; 0 disables this tier |
 | `performance.regionThreads` | `0` | Number of worker threads; 0 selects automatically |
-| `performance.regionMemoryLimitMB` | `0` | Memory budget for streaming tasks; 0 selects automatically |
+| `performance.regionMemoryLimitMB` | `0` | Memory budget for streaming tasks, in MiB; 0 selects automatically |
 | `logging.progressLogIntervalSeconds` | `3` | Seconds between progress log messages (1 is most verbose, 300 is least) |
 | `localization.defaultLanguage` | `en_us` | Language used when player language detection is disabled or the reported language is unsupported; one of `zh_cn`, `en_us`, `es_es`, `pt_br`, `ru_ru` |
 | `localization.autoDetectPlayerLanguage` | `true` | Use each player's reported language when it is supported |

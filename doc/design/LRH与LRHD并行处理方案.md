@@ -48,7 +48,7 @@ CLI 与 TUI 调用同一组归档核心服务。
 │  ├─ 重压缩且配额 worker 数 == 1：在调用线程中逐个解压、重压缩并写入 TAR
 │  └─ 重压缩且配额 worker 数 > 1
 │     ├─ 有界 producer worker pool：每个任务处理一个 .lrh
-│     │  └─ 读取 LRH → 解压 NBT → 以 level 19 重压缩 → 输出到共享有界块缓冲
+│     │  └─ 读取 LRH → 解压 NBT → 按目标压缩级别（默认 19）重压缩 → 输出到共享有界块缓冲
 │     └─ 调用线程兼任唯一 TAR writer
 │        ├─ 优先选择已完成的 Region 结果，不要求按清单顺序写入
 │        ├─ TAR 条目头及 LRH 头使用0占位，完成后回填
@@ -58,7 +58,7 @@ CLI 与 TUI 调用同一组归档核心服务。
 ```
 
 - **线程边界：**元数据准备在导出调用线程同步完成。并行分支创建重压缩 worker pool；执行 pipeline 的调用线程同时负责唯一的 TAR 写入。非region文件复制和不重压缩路径也由该调用线程顺序执行。
-- **任务粒度：**一个 producer 任务对应一个 `.lrh` Region。worker 领取任务后，从 blob 流式读取并解压 LRH，再把 NBT 流交给 level 19 的压缩器。压缩数据按块送入共享缓冲，不缓存完整 Region 或整个 TAR。
+- **任务粒度：**一个 producer 任务对应一个 `.lrh` Region。worker 领取任务后，从 blob 流式读取并解压 LRH，再把 NBT 流交给目标压缩级别（默认 19）的压缩器。压缩数据按块送入共享缓冲，不缓存完整 Region 或整个 TAR。
 - **writer 的背压协作：**writer 平时先选择已完成的结果写入 TAR。若没有已完成结果、producer 正在等待块缓冲且已用块达到预算边界，它会选择一个已有输出块的未完成 Region，持续将该 Region 当前产生的块写入 TAR 并释放块，使 producer 能继续压缩和产出数据。这是排空输出以解除缓冲区背压。
 - **LRH / TAR 收尾：**每个 LRH TAR 条目先写入头部占位，再边消费压缩块边写入条目；对应 producer 完成后，根据摘要补齐 LRH 头部和尾部。所有 Region 与非region文件完成后关闭临时 TAR，再原子移动到目标路径；失败时删除临时 TAR。
 - 不重压缩路径和非region文件复制为顺序操作。
@@ -164,22 +164,19 @@ regionQuota(count, budget, reserve, perWorker, cpus, requested)
 │  ├─ reserve = 0
 │  ├─ perWorker = 单线程压缩上下文（配置的压缩级别）
 │  └─ requested = 配置的线程数
-├─ 归档回档与校验（LRH / LRHD）
+├─ 归档回档与差分归档校验（LRH / LRHD）
 │  ├─ count = 选中的 Region 数
 │  ├─ budget = 导出内存预算
 │  ├─ reserve = 有差分归档: reader 数 × 144 MiB
 │  │  └─ 无差分归档: 0
 │  ├─ perWorker = 解码上下文（源帧级别）
 │  └─ requested = 线程数 − reader 数
-├─ 导入差分归档到快照库
-│  ├─ 合并分支: 与回档共用 reader 预留与 requested 扣减
+├─ 导入归档到快照库
+│  ├─ 合并分支（差分归档）: 与回档共用 reader 预留与 requested 扣减
 │  │  └─ perWorker = 合并重压缩上下文（源帧级别，输出级别 = 恢复级别）
-│  └─ 非合并分支
+│  └─ 非合并分支（完整归档）
 │     ├─ reserve = 0
 │     └─ perWorker = 解码上下文（源帧级别）
-├─ 导出快照到游戏存档目录
-│  ├─ reserve = 0
-│  └─ perWorker = 解码上下文（源帧级别）
 └─ LRHD 差分归档生成
    ├─ count 不设上限
    ├─ reserve = 2 × 变化区块缓冲
@@ -191,7 +188,6 @@ regionQuota(count, budget, reserve, perWorker, cpus, requested)
 ├─ 一批一值：一次配额服务整批 worker，故取该批源帧级别的最大值
 ├─ 来源：LRH 头 offset 17 的 short；只读 19 字节前缀，不解码
 │  ├─ 归档路径：从计划内 Region 的基准 LRH 条目读（建计划时）
-│  ├─ 导出快照到游戏存档：从 blob 文件读（算配额时）
 │  └─ 合成 Region（无基准帧，仅 LRHD 载荷）: 计 0，不占解码上下文
 └─ 探测失败（如清单指向已删 blob）: 按 zstd 上界计，真实错误由随后的实际读取报告
 ```

@@ -332,7 +332,7 @@ monthly = 12</pre>
 <p><strong>Recommended tiers and snapshot count upper bounds (measured at the default <code>scheduling.intervalMinutes = 30</code>):</strong></p>
 
 <blockquote style="border: 0 solid #2f81f7; border-width: 0 0 0 4px; border-color: #2f81f7; padding-left: 12px;">
-  <p>The upper bounds below assume <strong>24/7 continuous online activity</strong> (48 backups per day) and exclude <code>PIN</code> snapshots. Because FoldBackup accumulates player online time, most worlds will not reach these ceilings (<code>POWER</code> often holds around half the ceiling when players are online a few hours a day; <code>GFS</code> skips idle periods, so long-term quotas still fill up over time). <code>PIN</code> snapshots are kept additionally outside the thinning quota; if <code>maxSizeGB</code> / <code>minFreeSpaceGB</code> / <code>maxAgeDays</code> hard limits are exceeded, hard-limit cleanup still continues evicting from the oldest unprotected snapshots.</p>
+  <p>The upper bounds below assume <strong>24/7 continuous online activity</strong> (48 backups per day) and exclude <code>PIN</code> snapshots. Because FoldBackup accumulates player online time, most worlds will not reach these ceilings (<code>POWER</code> often holds around half the ceiling when players are online a few hours a day; <code>GFS</code> skips idle periods, so long-term quotas still fill up over time). If <code>maxSizeGB</code> / <code>minFreeSpaceGB</code> / <code>maxAgeDays</code> hard limits are exceeded, hard-limit cleanup still continues evicting from the oldest unprotected snapshots.</p>
 </blockquote>
 
 <p><strong><code>POWER</code> recommended tiers:</strong></p>
@@ -482,8 +482,8 @@ monthly = 12</pre>
 | `/foldbackup preview exit` | End the preview |
 | `/foldbackup rollback chunk`<br>`from <snapshot-id> [at <x> <z>]` | Roll back a single chunk in the current dimension (defaults to current chunk) |
 | `/foldbackup rollback chunk`<br>`from <snapshot-id>`<br>`in <dimension> at <x> <z>` | Roll back a single chunk in a specified dimension |
-| `/foldbackup rollback chunk blocks`<br>`from <snapshot-id>`<br>`[at <x> <z>]` or `in <dimension> at <x> <z>` | Roll back only blocks, block entities, and POI of a chunk (preserving current entities) |
-| `/foldbackup rollback chunk entities`<br>`from <snapshot-id>`<br>`[at <x> <z>]` or `in <dimension> at <x> <z>` | Roll back only entities of a chunk (leaving blocks and block entities untouched) |
+| `/foldbackup rollback chunk blocks`<br>`from <snapshot-id>`<br>`[at <x> <z>]` or `[in <dimension> at <x> <z>]` | Roll back only blocks, block entities, and POI of a chunk (preserving current entities) |
+| `/foldbackup rollback chunk entities`<br>`from <snapshot-id>`<br>`[at <x> <z>]` or `[in <dimension> at <x> <z>]` | Roll back only entities of a chunk (leaving blocks and block entities untouched) |
 
 **Snapshot list and space statistics guide & example (Mod / TUI / CLI)**:
 
@@ -571,7 +571,7 @@ The configuration file is located at `config/foldbackup-server.toml` in the work
 | `general.compressionLevel` | `6` | Zstd compression level, from 1 to 22 |
 | `scheduling.intervalMinutes` | `30` | Accumulated player online time between automatic backups, in minutes |
 | `scheduling.minIntervalMinutes` | `10` | Minimum wall-clock time between backups, in minutes |
-| `scheduling.savePauseStallSeconds` | `300` | Abort the backup and restore world auto-saving when the world scan makes no progress for this long; 0 disables the check |
+| `scheduling.savePauseStallSeconds` | `300` | Abort the backup and restore world auto-saving when the world scan makes no progress for this many seconds; 0 disables the check |
 | `scheduling.backupOnStart` | `false` | Back up on startup |
 | `scheduling.backupOnStop` | `false` | Back up on shutdown |
 | `retention.enabled` | `true` | Enable automatic cleanup (including active thinning and age, size, and free-space limits) |
@@ -590,7 +590,7 @@ The configuration file is located at `config/foldbackup-server.toml` in the work
 | `retention.thinning.gfs.weekly` | `8` | `GFS` mode: divide by natural weeks (Monday-start) and keep the latest 1 snapshot for each week with snapshots, retaining the newest N; 0 disables this tier |
 | `retention.thinning.gfs.monthly` | `12` | `GFS` mode: divide by natural months and keep the latest 1 snapshot for each month with snapshots, retaining the newest N; 0 disables this tier |
 | `performance.regionThreads` | `0` | Number of worker threads; 0 selects automatically |
-| `performance.regionMemoryLimitMB` | `0` | Memory budget for streaming tasks; 0 selects automatically |
+| `performance.regionMemoryLimitMB` | `0` | Memory budget for streaming tasks, in MiB; 0 selects automatically |
 | `logging.progressLogIntervalSeconds` | `3` | Seconds between progress log messages (1 is most verbose, 300 is least) |
 | `localization.defaultLanguage` | `en_us` | Language used when player language detection is disabled or the reported language is unsupported; one of `zh_cn`, `en_us`, `es_es`, `pt_br`, `ru_ru` |
 | `localization.autoDetectPlayerLanguage` | `true` | Use each player's reported language when it is supported |

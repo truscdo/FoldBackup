@@ -27,7 +27,7 @@ FoldBackup 是面向 Minecraft NeoForge 服务端的世界备份工具，支持�
 - **离线备份**：可以在不启动游戏的情况下使用 TUI 或者 CLI 备份游戏存档
 - **内容去重**：新建快照的未变化内容不占用空间，并且处理了 MC 区块扇区重排、区块在 .mca 与 .mcc 之间迁移、.mca 区块头时间戳改变等导致的命中失效
 - **快照管理**：可查看快照仓库空间摘要及每个快照的独占空间、共享空间与累计可清空间，预估快照删除释放空间
-- **自动清理**: 支持可配置的自动清理（支持 `POWER` / `GFS` 主动抽稀与快照时间、占用空间、剩余空间限制），可以为重要快照开启快照保护（`PIN`）以豁免自动清理
+- **自动清理**：支持可配置的自动清理（支持 `POWER` / `GFS` 主动抽稀与快照时间、占用空间、剩余空间限制），可以为重要快照开启快照保护（`PIN`）以豁免自动清理
 - **区块预览与回档**：在游戏中预览区块历史景象，允许指定快照中的单个区块恢复到世界中；可以在不启动游戏的情况下使用 CLI 对游戏存档进行区块回档，用于解决异常区块或者实体过多导致游戏崩溃的问题
 - **快速全量回档**：将快照导出为 Minecraft 游戏存档时，如果指定的位置已存在游戏存档，会跳过不变的部分加速回档过程
 - **归档压缩**：可以创建高压缩率的完整归档或区块级的差分归档用于分发或储存，归档文件可以回档为游戏存档或导入归档到快照仓库；对于服务器场景，可以通过差分归档仅传输游戏存档的更改部分，在本地实现地图编辑
@@ -430,13 +430,13 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 | `retention.thinning.power.d0` | `2.0` | `POWER` 模式：平台拐点天数（范围 0.01–365.0）；在此窗口内近乎完整保留，之后平滑幂律降密 |
 | `retention.thinning.power.p` | `1.5` | `POWER` 模式：远期幂律衰减指数（范围 1.05–3.00，推荐 1.25–1.65；越大远期越稀疏） |
 | `retention.thinning.power.q` | `4.0` | `POWER` 模式：拐点过渡锐度（范围 1.0–12.0；越大平台边界越接近硬切换） |
-| `retention.thinning.power.maxGapDays` | `30` | `POWER` 模式：远期快照允许的最大间隔（范围 0–36500）；0 表示不限制 |
+| `retention.thinning.power.maxGapDays` | `30` | `POWER` 模式：远期快照允许的最大间隔天数（范围 0–36500）；0 表示不限制 |
 | `retention.thinning.gfs.hourly` | `72` | `GFS` 模式：按自然小时划分，每个有快照的小时保留最新 1 份，共保留最近 N 个；0 表示禁用该层级 |
 | `retention.thinning.gfs.daily` | `14` | `GFS` 模式：按自然日划分，每个有快照的日子保留最新 1 份，共保留最近 N 个；0 表示禁用该层级 |
 | `retention.thinning.gfs.weekly` | `8` | `GFS` 模式：按自然周（周一为界）划分，每个有快照的周保留最新 1 份，共保留最近 N 个；0 表示禁用该层级 |
 | `retention.thinning.gfs.monthly` | `12` | `GFS` 模式：按自然月划分，每个有快照的月保留最新 1 份，共保留最近 N 个；0 表示禁用该层级 |
 | `performance.regionThreads` | `0` | 处理工作线程数，0 表示自动 |
-| `performance.regionMemoryLimitMB` | `0` | 流式任务内存预算，0 表示自动 |
+| `performance.regionMemoryLimitMB` | `0` | 流式任务内存预算，单位 MiB；0 表示自动 |
 | `logging.progressLogIntervalSeconds` | `3` | 进度日志的输出间隔秒数（1 最详细，300 最简略） |
 | `localization.defaultLanguage` | `en_us` | 未开启玩家语言检测或上报语言不受支持时使用的语言；可选 `zh_cn`、`en_us`、`es_es`、`pt_br`、`ru_ru` |
 | `localization.autoDetectPlayerLanguage` | `true` | 玩家上报的语言受支持时按其显示 |

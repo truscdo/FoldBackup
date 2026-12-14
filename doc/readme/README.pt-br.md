@@ -325,7 +325,7 @@ monthly = 12
 
 **Faixas recomendadas e limites máximos de snapshots (medidos com `scheduling.intervalMinutes = 30` padrão):**
 
-> Os limites abaixo consideram **atividade contínua 24/7** (48 backups por dia) e excluem snapshots `PIN`. Como o FoldBackup conta o tempo online dos jogadores, a maioria dos mundos não atinge esses tetos (no `POWER`, jogar poucas horas por dia costuma manter cerca de metade do limite; no `GFS`, como períodos vazios são ignorados, as cotas de longo prazo ainda se completam ao longo do tempo). Snapshots `PIN` são mantidos fora da cota; se os limites rígidos `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` forem atingidos, a limpeza por limites rígidos continuará removendo a partir do snapshot desprotegido mais antigo.
+> Os limites abaixo consideram **atividade contínua 24/7** (48 backups por dia) e excluem snapshots `PIN`. Como o FoldBackup conta o tempo online dos jogadores, a maioria dos mundos não atinge esses tetos (no `POWER`, jogar poucas horas por dia costuma manter cerca de metade do limite; no `GFS`, como períodos vazios são ignorados, as cotas de longo prazo ainda se completam ao longo do tempo). Se os limites rígidos `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays` forem atingidos, a limpeza por limites rígidos continuará removendo a partir do snapshot desprotegido mais antigo.
 
 **Faixas recomendadas no modo `POWER`:**
 
@@ -415,7 +415,7 @@ O arquivo de configuração fica localizado em `config/foldbackup-server.toml` n
 | `general.compressionLevel` | `6` | Nível de compactação Zstd, de 1 a 22 |
 | `scheduling.intervalMinutes` | `30` | Tempo acumulado com jogadores online entre backups automáticos, em minutos |
 | `scheduling.minIntervalMinutes` | `10` | Tempo mínimo de relógio entre backups, em minutos |
-| `scheduling.savePauseStallSeconds` | `300` | Cancelar o backup e restaurar o salvamento automático do mundo quando a verificação do mundo não avançar durante esse tempo; 0 desativa a verificação |
+| `scheduling.savePauseStallSeconds` | `300` | Cancelar o backup e restaurar o salvamento automático do mundo quando a verificação do mundo não avançar durante esse tempo (em segundos); 0 desativa a verificação |
 | `scheduling.backupOnStart` | `false` | Fazer backup ao iniciar |
 | `scheduling.backupOnStop` | `false` | Fazer backup ao desligar |
 | `retention.enabled` | `true` | Ativar limpeza automática (inclui redução ativa e limites de idade, tamanho e espaço livre) |
@@ -434,7 +434,7 @@ O arquivo de configuração fica localizado em `config/foldbackup-server.toml` n
 | `retention.thinning.gfs.weekly` | `8` | Modo `GFS`: divide por semanas naturais (início na segunda-feira) e mantém o 1 mais recente de cada semana com snapshots, preservando as N últimas; 0 desativa este nível |
 | `retention.thinning.gfs.monthly` | `12` | Modo `GFS`: divide por meses naturais e mantém o 1 mais recente de cada mês com snapshots, preservando os N últimos; 0 desativa este nível |
 | `performance.regionThreads` | `0` | Número de threads de trabalho; 0 seleciona automaticamente |
-| `performance.regionMemoryLimitMB` | `0` | Limite de memória para tarefas em streaming; 0 seleciona automaticamente |
+| `performance.regionMemoryLimitMB` | `0` | Limite de memória para tarefas em streaming, em MiB; 0 seleciona automaticamente |
 | `logging.progressLogIntervalSeconds` | `3` | Segundos entre mensagens de log de progresso (1 é o mais detalhado, 300 é o mais resumido) |
 | `localization.defaultLanguage` | `en_us` | Idioma usado quando a detecção de idioma do jogador está desativada ou o idioma informado não é suportado; um entre `zh_cn`, `en_us`, `es_es`, `pt_br`, `ru_ru` |
 | `localization.autoDetectPlayerLanguage` | `true` | Usar o idioma informado por cada jogador quando for suportado |

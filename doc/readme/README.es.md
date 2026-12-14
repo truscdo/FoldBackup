@@ -325,7 +325,7 @@ monthly = 12
 
 **Niveles recomendados y límite máximo de instantáneas (calculado con `scheduling.intervalMinutes = 30` por defecto):**
 
-> Los límites siguientes asumen **actividad continua 24/7** (48 copias al día) y excluyen instantáneas `PIN`. Como FoldBackup acumula tiempo con jugadores en línea, la mayoría de los mundos no llenarán estos máximos (en `POWER`, jugar unas pocas horas al día suele mantener cerca de la mitad del límite; en `GFS`, al omitir períodos vacíos, las cuotas a largo plazo acaban llenándose con el tiempo). Las instantáneas `PIN` se conservan aparte fuera de la cuota; si se superan los límites duros `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays`, la limpieza por límites duros seguirá eliminando desde la instantánea sin protección más antigua.
+> Los límites siguientes asumen **actividad continua 24/7** (48 copias al día) y excluyen instantáneas `PIN`. Como FoldBackup acumula tiempo con jugadores en línea, la mayoría de los mundos no llenarán estos máximos (en `POWER`, jugar unas pocas horas al día suele mantener cerca de la mitad del límite; en `GFS`, al omitir períodos vacíos, las cuotas a largo plazo acaban llenándose con el tiempo). Si se superan los límites duros `maxSizeGB` / `minFreeSpaceGB` / `maxAgeDays`, la limpieza por límites duros seguirá eliminando desde la instantánea sin protección más antigua.
 
 **Niveles recomendados para `POWER`:**
 
@@ -415,7 +415,7 @@ El archivo de configuración se encuentra por defecto en `config/foldbackup-serv
 | `general.compressionLevel` | `6` | Nivel de compresión Zstd, de 1 a 22 |
 | `scheduling.intervalMinutes` | `30` | Tiempo acumulado con jugadores conectados entre copias automáticas, en minutos |
 | `scheduling.minIntervalMinutes` | `10` | Tiempo real mínimo entre copias de seguridad, en minutos |
-| `scheduling.savePauseStallSeconds` | `300` | Cancelar la copia y restaurar el guardado automático del mundo cuando el análisis del mundo no avance durante este tiempo; 0 desactiva la comprobación |
+| `scheduling.savePauseStallSeconds` | `300` | Cancelar la copia y restaurar el guardado automático del mundo cuando el análisis del mundo no avance durante este tiempo (en segundos); 0 desactiva la comprobación |
 | `scheduling.backupOnStart` | `false` | Realizar copia de seguridad al iniciar |
 | `scheduling.backupOnStop` | `false` | Realizar copia de seguridad al detener |
 | `retention.enabled` | `true` | Activar la limpieza automática (incluye reducción activa y límites de antigüedad, tamaño y espacio libre) |
@@ -434,7 +434,7 @@ El archivo de configuración se encuentra por defecto en `config/foldbackup-serv
 | `retention.thinning.gfs.weekly` | `8` | Modo `GFS`: divide por semanas naturales (desde el lunes) y conserva la 1 más reciente de cada semana con instantáneas, manteniendo las últimas N; 0 desactiva este nivel |
 | `retention.thinning.gfs.monthly` | `12` | Modo `GFS`: divide por meses naturales y conserva la 1 más reciente de cada mes con instantáneas, manteniendo los últimos N; 0 desactiva este nivel |
 | `performance.regionThreads` | `0` | Número de hilos de trabajo; 0 lo selecciona automáticamente |
-| `performance.regionMemoryLimitMB` | `0` | Presupuesto de memoria para tareas en flujo; 0 lo selecciona automáticamente |
+| `performance.regionMemoryLimitMB` | `0` | Presupuesto de memoria para tareas en flujo, en MiB; 0 lo selecciona automáticamente |
 | `logging.progressLogIntervalSeconds` | `3` | Segundos entre mensajes de registro de progreso (1 es el más detallado, 300 el más breve) |
 | `localization.defaultLanguage` | `en_us` | Idioma utilizado cuando la detección de idioma del jugador está desactivada o el idioma indicado no está soportado; puede ser `zh_cn`, `en_us`, `es_es`, `pt_br`, `ru_ru` |
 | `localization.autoDetectPlayerLanguage` | `true` | Usar el idioma configurado por cada jugador cuando esté soportado |

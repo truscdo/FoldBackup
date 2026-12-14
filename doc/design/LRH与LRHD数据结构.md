@@ -5,7 +5,7 @@
 | 格式 | 状态 | 用途 |
 | --- | --- | --- |
 | LRH v3 | 位于 `LrhFormat` | 保存一个 Region 的完整区块内容 |
-| LRHD v1 | 位于 `LrhdFormat`、`LrhdEncodingWriter` 与 `LrhdEncodingLayout` | 保存一个目录下的所有 Region 区块变化 |
+| LRHD v1 | 位于 `LrhdFormat`、`LrhdEncodingWriter` 与 `LrhdLayoutSource` | 保存一个目录下的所有 Region 区块变化 |
 
 ## 1. LRH
 
