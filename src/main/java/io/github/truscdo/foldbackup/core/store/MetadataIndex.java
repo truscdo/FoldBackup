@@ -23,7 +23,7 @@ public class MetadataIndex {
     record HotSnapshot(SnapshotHeader header, int[] mappingIds, int regionCount) {}
 
     /** 从 v1 存量索引加载时临时随热索引携带的完整 v1 历史冷元数据（升级到 v2 后释放）。 */
-    record V1ColdData(SourceMetadata[][] sourceMetadataBySnap, long[][] regionUncompressedBySnap) {}
+    record V1ColdData(SourceMetadata[][] sourceMetadataBySnap) {}
 
     private static final MetadataIndex EMPTY = createFrozen(
             new String[0], new byte[0], new long[0], new long[0], new long[0], new long[0],
@@ -237,18 +237,18 @@ public class MetadataIndex {
     /** 物化第 0 条（最新）快照的完整清单（直接消费常驻热内存，零冷帧 I/O）。 */
     public SnapshotManifest materializeLatestSnapshot() {
         if (snapshots.length == 0) return null;
-        return materializeSnapshot(0, latestSourceMetadata, Map.of());
+        return materializeSnapshot(0, latestSourceMetadata);
     }
 
-    /** 基于热帧条目与给定冷帧源属性/稀疏大小修正拼装单个快照的完整清单。 */
-    SnapshotManifest materializeSnapshot(
-            int snapIdx, SourceMetadata[] sourceMetas, Map<Integer, Long> regionSizeOverrides) {
+    /** 基于热帧条目与给定冷帧源属性拼装单个快照的完整清单。 */
+    SnapshotManifest materializeSnapshot(int snapIdx, SourceMetadata[] sourceMetas) {
         HotSnapshot snap = snapshots[snapIdx];
         SnapshotHeader header = snap.header();
         SnapshotManifest manifest = new SnapshotManifest(header.snapshotId(), header.epochSeconds(), header.worldName());
         manifest.setMinecraftVersion(header.minecraftVersion());
         manifest.setWorldVersion(0L);
-        manifest.setTags(header.allTagsMutable());
+        manifest.setPinned(header.pinned());
+        manifest.setExtraTags(new ArrayList<>(header.extraTags()));
         manifest.setSummary(header.summary().toMutableSummary());
 
         int[] mappings = snap.mappingIds();
@@ -264,10 +264,6 @@ public class MetadataIndex {
             SourceMetadata src = (sourceMetas != null && i < sourceMetas.length && sourceMetas[i] != null)
                     ? sourceMetas[i] : SourceMetadata.empty();
             if (typeOrd == 0) {
-                Long overrideSize = regionSizeOverrides != null ? regionSizeOverrides.get(i) : null;
-                if (overrideSize != null) {
-                    uncomp = overrideSize;
-                }
                 manifest.addRegion(new RegionEntry(filename, hashHex, blobPath, comp, uncomp, src));
             } else {
                 manifest.addExtraFile(new FileEntry(filename, hashHex, blobPath, comp, uncomp, src));

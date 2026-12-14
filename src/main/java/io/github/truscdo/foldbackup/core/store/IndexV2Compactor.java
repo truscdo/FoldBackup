@@ -218,17 +218,6 @@ final class IndexV2Compactor {
             PoolBuilder pool = new PoolBuilder();
             MetadataIndex.HotSnapshot[] newSnapshots = new MetadataIndex.HotSnapshot[snapCount];
 
-            // 若需构建冷帧：预先索引旧稀疏 region 修正值以便快速查询 (oldIdx, pos) -> exactSize
-            Map<Long, Long> oldOverrideLookup = Map.of();
-            if (buildCold && oldCold != null && oldCold.overrides().length > 0) {
-                oldOverrideLookup = new HashMap<>(oldCold.overrides().length * 2);
-                for (var ov : oldCold.overrides()) {
-                    oldOverrideLookup.put(packPair(ov.snapshotIdx(), ov.entryPos()), ov.exactUncompressedBytes());
-                }
-            }
-
-            List<IndexV2ColdCodec.RegionSizeOverride> newOverrides = buildCold ? new ArrayList<>() : null;
-
             for (int s = 0; s < snapCount; s++) {
                 SnapOrigin o = active.get(s);
                 if (o instanceof ExistingOrigin ex) {
@@ -243,21 +232,9 @@ final class IndexV2Compactor {
                         int newPathId = pathToId.get(p);
                         int oldB = oldMapBlobIds[oldM];
                         byte type = oldBlobTypes[oldB];
-                        long exactUncomp = oldBlobUncomp[oldB];
-                        if (buildCold && type == 0 && oldIdx >= 1) {
-                            if (v1Cold != null) {
-                                exactUncomp = v1Cold.regionUncompressedBySnap()[oldIdx][pos];
-                            } else {
-                                Long ov = oldOverrideLookup.get(packPair(oldIdx, pos));
-                                if (ov != null) exactUncomp = ov;
-                            }
-                        }
-                        int newBlobId = pool.internBlob(type, oldBlobHi[oldB], oldBlobLo[oldB], oldBlobComp[oldB], exactUncomp);
+                        int newBlobId = pool.internBlob(type, oldBlobHi[oldB], oldBlobLo[oldB], oldBlobComp[oldB], oldBlobUncomp[oldB]);
                         int newMappingId = pool.internMapping(newPathId, newBlobId);
                         newMappings[pos] = newMappingId;
-                        if (buildCold && s >= 1 && type == 0 && exactUncomp != pool.uncomp(newBlobId)) {
-                            newOverrides.add(new IndexV2ColdCodec.RegionSizeOverride(s, pos, exactUncomp));
-                        }
                     }
                     // 对现有快照条目若路径重排仍需保证同类别内按 newPathId 升序（字符串排序与路径字典一致，顺序不变）
                     newSnapshots[s] = new MetadataIndex.HotSnapshot(ex.header(), newMappings, regionCount);
@@ -271,10 +248,6 @@ final class IndexV2Compactor {
                         int newBlobId = pool.internBlob(
                                 ve.typeOrd, ve.hashHi, ve.hashLo, ve.sizeCompressed, ve.sizeUncompressed);
                         newMappings[pos] = pool.internMapping(newPathId, newBlobId);
-                        if (buildCold && s >= 1 && ve.typeOrd == 0
-                                && ve.sizeUncompressed != pool.uncomp(newBlobId)) {
-                            newOverrides.add(new IndexV2ColdCodec.RegionSizeOverride(s, pos, ve.sizeUncompressed));
-                        }
                     }
                     newSnapshots[s] = new MetadataIndex.HotSnapshot(staged.header, newMappings, staged.regionCount);
                 }
@@ -292,7 +265,7 @@ final class IndexV2Compactor {
             if (buildCold && snapCount > 1) {
                 newCold = buildCompactColdData(
                         active, newSnapshots, newPaths, pool.mapPathIds(),
-                        baseHot, oldCold, v1Cold, newOverrides);
+                        baseHot, oldCold, v1Cold);
             }
 
             MetadataIndex newHot = MetadataIndex.createFrozen(
@@ -329,7 +302,7 @@ final class IndexV2Compactor {
                     new String[0], new byte[0], new long[0], new long[0], new long[0], new long[0],
                     new int[0], new int[0], new int[0], new MetadataIndex.HotSnapshot[0],
                     new SourceMetadata[0], null,
-                    new MetadataIndex.V1ColdData(new SourceMetadata[0][], new long[0][]));
+                    new MetadataIndex.V1ColdData(new SourceMetadata[0][]));
         }
         int snapCount = sortedNewestFirst.size();
         Set<String> pathSet = new HashSet<>();
@@ -348,27 +321,21 @@ final class IndexV2Compactor {
         PoolBuilder pool = new PoolBuilder();
         MetadataIndex.HotSnapshot[] snapshots = new MetadataIndex.HotSnapshot[snapCount];
         SourceMetadata[][] v1Sources = new SourceMetadata[snapCount][];
-        long[][] v1RegionUncomp = new long[snapCount][];
 
         for (int s = 0; s < snapCount; s++) {
             StagedNewSnapshot sn = sortedNewestFirst.get(s);
             ValidatedEntry[] entries = sn.entries;
             int[] mappings = new int[entries.length];
             SourceMetadata[] srcs = new SourceMetadata[entries.length];
-            long[] regUncomp = new long[sn.regionCount];
             for (int pos = 0; pos < entries.length; pos++) {
                 ValidatedEntry ve = entries[pos];
                 int pathId = pathToId.get(ve.filename);
                 int blobId = pool.internBlob(ve.typeOrd, ve.hashHi, ve.hashLo, ve.sizeCompressed, ve.sizeUncompressed);
                 mappings[pos] = pool.internMapping(pathId, blobId);
                 srcs[pos] = ve.sourceMetadata;
-                if (pos < sn.regionCount) {
-                    regUncomp[pos] = ve.sizeUncompressed;
-                }
             }
             snapshots[s] = new MetadataIndex.HotSnapshot(sn.header, mappings, sn.regionCount);
             v1Sources[s] = srcs;
-            v1RegionUncomp[s] = regUncomp;
         }
 
         return MetadataIndex.createFrozen(
@@ -384,7 +351,7 @@ final class IndexV2Compactor {
                 snapshots,
                 v1Sources[0],
                 null,
-                new MetadataIndex.V1ColdData(v1Sources, v1RegionUncomp)
+                new MetadataIndex.V1ColdData(v1Sources)
         );
     }
 
@@ -537,8 +504,7 @@ final class IndexV2Compactor {
             int[] newMapPathIds,
             MetadataIndex baseHot,
             IndexV2ColdCodec.ColdData oldCold,
-            MetadataIndex.V1ColdData v1Cold,
-            List<IndexV2ColdCodec.RegionSizeOverride> newOverrides
+            MetadataIndex.V1ColdData v1Cold
     ) {
         int snapCount = active.size();
         int histCount = snapCount - 1;
@@ -685,11 +651,10 @@ final class IndexV2Compactor {
             }
         }
 
-        IndexV2ColdCodec.RegionSizeOverride[] ovArr = newOverrides.toArray(new IndexV2ColdCodec.RegionSizeOverride[0]);
         return new IndexV2ColdCodec.ColdData(
                 newAuxPaths, newFileKeys,
                 dedupList.toArray(new IndexV2ColdCodec.ColdSourceRecord[0]),
-                histRows, ovArr);
+                histRows);
     }
 
     private static SourceMetadata[] sourceArrayForSinkOrNew(
@@ -823,7 +788,6 @@ final class IndexV2Compactor {
             return id;
         }
 
-        long uncomp(int blobId) { return bUncomp[blobId]; }
         byte[] blobTypes() { return Arrays.copyOf(bTypes, blobCount); }
         long[] blobHashHi() { return Arrays.copyOf(bHi, blobCount); }
         long[] blobHashLo() { return Arrays.copyOf(bLo, blobCount); }

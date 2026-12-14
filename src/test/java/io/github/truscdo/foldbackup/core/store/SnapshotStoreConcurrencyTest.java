@@ -42,7 +42,7 @@ class SnapshotStoreConcurrencyTest {
         String rPath = regionPath(rHash);
         String fPath = filePath(fHash);
         SnapshotManifest input = snapshot(0);
-        input.getTags().add("original");
+        input.getExtraTags().add("original");
         input.addRegion(new RegionEntry("region/r.0.0.mca", rHash, rPath, 1, 2));
         input.addExtraFile(new FileEntry("f", fHash, fPath, 3, 4));
         store.saveSnapshot(input);
@@ -51,7 +51,7 @@ class SnapshotStoreConcurrencyTest {
         input.setWorldName("changed");
         input.getRegions().getFirst().setBlobPath("changed");
         SnapshotManifest query = store.loadSnapshot(snapshot(0).getEpochSeconds());
-        query.getTags().clear();
+        query.getExtraTags().clear();
         query.getRegions().getFirst().setBlobPath("changed");
         query.getExtraFiles().getFirst().setBlobPath("changed");
         query.getSummary().setNewBlobBytes(123);
@@ -59,7 +59,7 @@ class SnapshotStoreConcurrencyTest {
         assertThrows(UnsupportedOperationException.class, () -> list.getFirst().extraTags().clear());
         SnapshotManifest intact = store.loadSnapshot(input.getEpochSeconds());
         assertEquals("world", intact.getWorldName());
-        assertEquals(List.of("original"), intact.getTags());
+        assertEquals(List.of("original"), intact.getExtraTags());
         assertEquals(rPath, intact.getRegions().getFirst().getBlobPath());
         assertEquals(fPath, intact.getExtraFiles().getFirst().getBlobPath());
         assertEquals(0, intact.getSummary().getNewBlobBytes());

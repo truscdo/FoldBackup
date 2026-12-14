@@ -262,8 +262,8 @@ public class ArchiveCreator {
         meta.world = sn.getWorldName();
         meta.minecraftVersion = sn.getMinecraftVersion();
         meta.worldVersion = sn.getWorldVersion();
-        if (sn.getTags() != null) {
-            meta.tags = sn.getTags().stream()
+        if (sn.getExtraTags() != null) {
+            meta.tags = sn.getExtraTags().stream()
                     .filter(tag -> !SnapshotManifest.PINNED_TAG.equals(tag))
                     .toList();
         }

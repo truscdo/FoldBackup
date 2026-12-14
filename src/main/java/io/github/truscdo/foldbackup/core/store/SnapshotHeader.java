@@ -1,7 +1,5 @@
 package io.github.truscdo.foldbackup.core.store;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -68,53 +66,34 @@ public record SnapshotHeader(
         }
         worldName = worldName == null ? "" : worldName;
         minecraftVersion = (minecraftVersion == null || minecraftVersion.isEmpty()) ? null : minecraftVersion;
-        extraTags = extraTags == null ? List.of() : List.copyOf(extraTags);
-        if (extraTags.size() > 65535) {
-            throw new IllegalArgumentException("extraTags exceeds 65535");
-        }
-        for (String tag : extraTags) {
-            if (tag == null) throw new IllegalArgumentException("Snapshot tag must not be null");
-            if (SnapshotManifest.PINNED_TAG.equals(tag)) {
-                throw new IllegalArgumentException("extraTags must not contain reserved pinned tag");
+        if (extraTags == null) {
+            extraTags = List.of();
+        } else {
+            if (extraTags.size() > 65535) {
+                throw new IllegalArgumentException("extraTags exceeds 65535");
             }
+            for (String tag : extraTags) {
+                if (tag == null) throw new IllegalArgumentException("Snapshot tag must not be null");
+                if (SnapshotManifest.PINNED_TAG.equals(tag)) {
+                    throw new IllegalArgumentException("extraTags must not contain reserved pinned tag");
+                }
+            }
+            extraTags = List.copyOf(extraTags);
         }
         summary = Objects.requireNonNull(summary, "summary");
     }
 
     public static SnapshotHeader fromManifest(SnapshotManifest manifest) {
         Objects.requireNonNull(manifest, "manifest");
-        List<String> rawTags = manifest.getTags();
-        boolean pinned = manifest.isPinned();
-        List<String> extras = List.of();
-        if (rawTags != null && !rawTags.isEmpty()) {
-            List<String> filtered = new ArrayList<>(rawTags.size());
-            for (String tag : rawTags) {
-                if (tag == null) throw new IllegalArgumentException("Snapshot tag must not be null");
-                if (!SnapshotManifest.PINNED_TAG.equals(tag)) {
-                    filtered.add(tag);
-                }
-            }
-            extras = List.copyOf(filtered);
-        }
         return new SnapshotHeader(
                 manifest.getSnapshotId(),
                 manifest.getEpochSeconds(),
                 manifest.getWorldName(),
                 manifest.getMinecraftVersion(),
-                pinned,
-                extras,
+                manifest.isPinned(),
+                manifest.getExtraTags(),
                 Summary.from(manifest.getSummary())
         );
-    }
-
-    /** 生成包含 pinned 状态的完整可变标签列表（供物化 {@link SnapshotManifest} 使用）。 */
-    public List<String> allTagsMutable() {
-        List<String> result = new ArrayList<>(extraTags.size() + (pinned ? 1 : 0));
-        result.addAll(extraTags);
-        if (pinned) {
-            result.add(SnapshotManifest.PINNED_TAG);
-        }
-        return result;
     }
 
     public SnapshotHeader withPinned(boolean newPinned) {
@@ -127,7 +106,8 @@ public record SnapshotHeader(
         SnapshotManifest manifest = new SnapshotManifest(snapshotId, epochSeconds, worldName);
         manifest.setMinecraftVersion(minecraftVersion);
         manifest.setWorldVersion(0L);
-        manifest.setTags(Collections.unmodifiableList(allTagsMutable()));
+        manifest.setPinned(pinned);
+        manifest.setExtraTags(extraTags);
         manifest.setSummary(summary.toMutableSummary());
         return manifest;
     }

@@ -306,7 +306,7 @@ public class RegionProcessor {
                 && blobStore.existsPath(previous.getBlobPath())) {
             stats.metadataHits.increment();
             return RegionOutcome.success(new RegionEntry(relPath, previous.getContentHash(), previous.getBlobPath(),
-                    previous.getSizeCompressed(), previous.getSizeUncompressed(), before), false, 0);
+                    previous.getSizeCompressed(), metadataSize(before), before), false, 0);
         }
         long sourceBytes = metadataSize(before);
         AtomicBoolean unexpectedMcc = new AtomicBoolean(false);

@@ -11,6 +11,8 @@ import io.github.truscdo.foldbackup.core.store.BlobStore;
 import io.github.truscdo.foldbackup.core.store.FileEntry;
 import io.github.truscdo.foldbackup.core.store.MetadataIndex;
 import io.github.truscdo.foldbackup.core.store.RegionEntry;
+import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
+import io.github.truscdo.foldbackup.core.store.SnapshotStore;
 import io.github.truscdo.foldbackup.core.store.SourceMetadata;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -216,5 +218,56 @@ class RegionScanOptimizationTest {
                 "region/r.999999999999.0.mca",
                 "region/r." + (AnvilFormat.MAX_REGION_COORD + 1) + ".0.mca",
                 "region/r.00.0.mca"), extraFiles);
+    }
+
+    @Test
+    void metadataFastPathUsesActualSourceSizeInsteadOfIndexReferenceSize() throws Exception {
+        Path world = Files.createDirectory(temp.resolve("world-fastpath-size"));
+        Path entitiesDir = Files.createDirectory(world.resolve("entities"));
+        Path mca0 = entitiesDir.resolve("r.0.0.mca");
+        Path mca1 = entitiesDir.resolve("r.0.1.mca");
+        Region empty = new Region(0, 0, 0);
+        AnvilTestSupport.writeRegionAnvil(mca0, empty, 6);
+        AnvilTestSupport.writeRegionAnvil(mca1, empty, 6);
+        // 在 r.0.1.mca 尾部追加 32 KiB 闲置零扇区：contentHash 保持一致，但磁盘文件大小不同
+        try (var out = Files.newOutputStream(mca1, java.nio.file.StandardOpenOption.APPEND)) {
+            out.write(new byte[32768]);
+        }
+        long size0 = Files.size(mca0);
+        long size1 = Files.size(mca1);
+        assertNotEquals(size0, size1);
+
+        Path storeDir = Files.createDirectory(temp.resolve("store-fastpath-size"));
+        var snapshotStore = new SnapshotStore(storeDir);
+        snapshotStore.ensureInitialized();
+        BlobStore blobs = new BlobStore(storeDir, 6);
+
+        var processor = new RegionProcessor(snapshotStore::getIndex, blobs, 6);
+
+        var scan1 = processor.scanWorld(world, null);
+        assertTrue(scan1.getErrors().isEmpty(), scan1.getErrors().toString());
+        SnapshotManifest first = new SnapshotManifest("S-20260910_100000", 1000L, "world");
+        scan1.populateManifest(first);
+        snapshotStore.saveSnapshot(first);
+
+        SnapshotManifest latest = snapshotStore.loadLatestSnapshot();
+        assertNotNull(latest);
+        assertEquals(2, latest.getRegions().size());
+        assertEquals(latest.getRegions().get(0).getContentHash(), latest.getRegions().get(1).getContentHash());
+        assertEquals(size0, latest.getRegions().get(0).getSizeUncompressed());
+        assertEquals(size0, latest.getRegions().get(1).getSizeUncompressed());
+
+        // 无文件变更再做一次增量扫描（命中元数据快路径）
+        var scan2 = processor.scanWorld(world, latest);
+        assertTrue(scan2.getErrors().isEmpty(), scan2.getErrors().toString());
+        assertEquals(2, scan2.unchangedRegions);
+        assertEquals(0, scan2.changedRegions);
+
+        Map<String, RegionEntry> byPath = scan2.getRegions().stream()
+                .collect(Collectors.toMap(RegionEntry::getFilename, r -> r));
+        assertEquals(size0, byPath.get("entities/r.0.0.mca").getSizeUncompressed());
+        assertEquals(size1, byPath.get("entities/r.0.1.mca").getSizeUncompressed());
+        SnapshotManifest.Summary summary2 = SnapshotManifest.Summary.summarize(scan2.getRegions(), scan2.getFiles());
+        assertEquals(size0 + size1, summary2.getTotalUncompressedBytes());
     }
 }

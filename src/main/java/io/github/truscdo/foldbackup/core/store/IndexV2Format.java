@@ -39,8 +39,8 @@ final class IndexV2Format {
 
     /** 热帧空载荷最小字节数：pathCount(4) + blobCount(4) + mappingCount(4) + snapshotCount(4)。 */
     static final long HOT_MIN_UNCOMPRESSED = 16L;
-    /** 冷帧空载荷最小字节数：auxPathCount(4) + fileKeyCount(4) + sourceMetaCount(4) + histSnapCount(4) + overrideCount(4)。 */
-    static final long COLD_MIN_UNCOMPRESSED = 20L;
+    /** 冷帧空载荷最小字节数：auxPathCount(4) + fileKeyCount(4) + sourceMetaCount(4) + histSnapCount(4)。 */
+    static final long COLD_MIN_UNCOMPRESSED = 16L;
 
     /** 动态数组安全初始容量上限（防止未校验计数导致预分配 OOM）。 */
     static final int SAFE_INITIAL_CAP = 4096;

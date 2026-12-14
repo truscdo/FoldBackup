@@ -12,7 +12,7 @@ import java.util.List;
  */
 public class SnapshotManifest {
 
-    /** Tag marking a snapshot as pinned (exempt from automatic cleanup and manual deletion). */
+    /** Reserved tag name rejected in {@code extraTags} and stripped from legacy v1 indexes and archive metadata. */
     public static final String PINNED_TAG = "pinned";
 
     private String snapshotId;
@@ -21,7 +21,8 @@ public class SnapshotManifest {
     private String worldName;
     private String minecraftVersion;
     private long worldVersion;
-    private List<String> tags;
+    private boolean pinned;
+    private List<String> extraTags;
     private List<RegionEntry> regions;
     private List<FileEntry> extraFiles;
     private Summary summary;
@@ -33,7 +34,7 @@ public class SnapshotManifest {
         this.snapshotId = snapshotId;
         this.epochSeconds = timeSeconds;
         this.worldName = worldName;
-        this.tags = new ArrayList<>();
+        this.extraTags = new ArrayList<>();
         this.regions = new ArrayList<>();
         this.extraFiles = new ArrayList<>();
         this.summary = new Summary();
@@ -44,7 +45,8 @@ public class SnapshotManifest {
         SnapshotManifest copy = new SnapshotManifest(snapshotId, epochSeconds, worldName);
         copy.minecraftVersion = minecraftVersion;
         copy.worldVersion = worldVersion;
-        copy.tags = tags == null ? null : new ArrayList<>(tags);
+        copy.pinned = pinned;
+        copy.extraTags = extraTags == null ? null : new ArrayList<>(extraTags);
         copy.regions = regions == null ? null : new ArrayList<>(regions.stream()
                 .map(r -> new RegionEntry(r.getFilename(), r.getContentHash(), r.getBlobPath(),
                         r.getSizeCompressed(), r.getSizeUncompressed(), r.getSourceMetadata())).toList());
@@ -91,28 +93,11 @@ public class SnapshotManifest {
     public long getWorldVersion() { return worldVersion; }
     public void setWorldVersion(long worldVersion) { this.worldVersion = worldVersion; }
 
-    public List<String> getTags() { return tags; }
-    public void setTags(List<String> tags) { this.tags = tags; }
+    public List<String> getExtraTags() { return extraTags; }
+    public void setExtraTags(List<String> extraTags) { this.extraTags = extraTags; }
 
-    public boolean isPinned() {
-        return tags != null && tags.contains(PINNED_TAG);
-    }
-
-    public void setPinned(boolean pinned) {
-        if (pinned) {
-            if (tags == null) {
-                tags = new ArrayList<>();
-            } else if (tags.contains(PINNED_TAG)) {
-                return;
-            } else {
-                tags = new ArrayList<>(tags);
-            }
-            tags.add(PINNED_TAG);
-        } else if (tags != null && tags.contains(PINNED_TAG)) {
-            tags = new ArrayList<>(tags);
-            tags.removeIf(PINNED_TAG::equals);
-        }
-    }
+    public boolean isPinned() { return pinned; }
+    public void setPinned(boolean pinned) { this.pinned = pinned; }
 
     public List<RegionEntry> getRegions() { return regions; }
     public void setRegions(List<RegionEntry> regions) { this.regions = regions; }

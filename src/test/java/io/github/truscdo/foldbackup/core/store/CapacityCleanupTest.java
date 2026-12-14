@@ -264,7 +264,7 @@ class CapacityCleanupTest {
         store.ensureInitialized();
         blob("live", 10);
         var sn = snapshot(OLD, 1, "live");
-        sn.setTags(List.of("手动", "manual"));
+        sn.setExtraTags(List.of("手动", "manual"));
         sn.setMinecraftVersion("test");
         store.saveSnapshot(sn);
         long actualSize = Files.size(root.resolve("index.db"));

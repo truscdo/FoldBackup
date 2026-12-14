@@ -3,9 +3,7 @@ package io.github.truscdo.foldbackup.core.store;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * {@code index.db} v2 冷帧编解码器：
@@ -14,7 +12,6 @@ import java.util.Map;
  *   <li>文件系统标识字典表</li>
  *   <li>历史源属性去重表（固定 0 号代表空源属性）</li>
  *   <li>历史快照源属性引用区段（第 1 条起，首条强制全量，支持按需滚动双缓冲解码）</li>
- *   <li>稀疏 region 文件原始未压缩大小修正表</li>
  * </ol>
  */
 final class IndexV2ColdCodec {
@@ -33,23 +30,16 @@ final class IndexV2ColdCodec {
         }
     }
 
-    /** 稀疏 region 文件原始大小修正记录。 */
-    record RegionSizeOverride(int snapshotIdx, int entryPos, long exactUncompressedBytes) {}
-
     /** 完整冷帧内存表示（仅在冷帧重组期短暂存在，用完即弃）。 */
     record ColdData(
             String[] auxPaths,
             String[] fileKeys,
             ColdSourceRecord[] records, // 索引 0 为 null（占位），1..N 为真实去重记录
-            int[][] histSourceMetaIds,  // 长度 = max(0, hotSnapshotCount - 1)
-            RegionSizeOverride[] overrides
+            int[][] histSourceMetaIds   // 长度 = max(0, hotSnapshotCount - 1)
     ) {
         static final ColdData EMPTY = new ColdData(
-                new String[0], new String[0], new ColdSourceRecord[1], new int[0][], new RegionSizeOverride[0]);
+                new String[0], new String[0], new ColdSourceRecord[1], new int[0][]);
     }
-
-    /** 单条历史快照按需提取结果。 */
-    record HistoricalSnapshotExtras(SourceMetadata[] sourceMetadata, Map<Integer, Long> regionSizeOverrides) {}
 
     static IndexV2Format.EncodedFrame encode(ColdData cold, MetadataIndex hotIndex) throws IOException {
         return IndexV2Format.encodeZstdFrame(out -> writePayload(cold, hotIndex, out));
@@ -110,19 +100,10 @@ final class IndexV2ColdCodec {
             prevMetaIds = curMetaIds;
             prevAlignKeys = curAlignKeys;
         }
-
-        // 5. 稀疏 region 文件原始大小修正表
-        RegionSizeOverride[] overrides = cold.overrides();
-        out.writeInt(overrides.length);
-        for (RegionSizeOverride ov : overrides) {
-            out.writeInt(ov.snapshotIdx());
-            out.writeInt(ov.entryPos());
-            out.writeLong(ov.exactUncompressedBytes());
-        }
     }
 
     /** 按需流式解码冷帧，仅提取全局序号为 {@code targetGlobalIdx}（>= 1）的单条历史快照辅助数据，并完整验证整帧结构。 */
-    static HistoricalSnapshotExtras decodeSingleHistoricalSnapshot(
+    static SourceMetadata[] decodeSingleHistoricalSnapshot(
             IndexV2Format.SafeDataReader in, MetadataIndex hotIndex, int targetGlobalIdx) throws IOException {
         if (targetGlobalIdx < 1 || targetGlobalIdx >= hotIndex.snapshotCount()) {
             throw new IllegalArgumentException("Invalid historical snapshot index: " + targetGlobalIdx);
@@ -164,16 +145,7 @@ final class IndexV2ColdCodec {
                     records[recId], mainPath, auxPaths, fileKeys,
                     "cold.histSnapshots[" + targetHistIdx + "][" + i + "]");
         }
-
-        RegionSizeOverride[] allOverrides = readOverrides(in, hotIndex, targetGlobalIdx);
-        Map<Integer, Long> overrideMap = Map.of();
-        if (allOverrides.length > 0) {
-            overrideMap = new HashMap<>(allOverrides.length * 2);
-            for (RegionSizeOverride ov : allOverrides) {
-                overrideMap.put(ov.entryPos(), ov.exactUncompressedBytes());
-            }
-        }
-        return new HistoricalSnapshotExtras(resultMeta, overrideMap);
+        return resultMeta;
     }
 
     /** 单遍解码完整冷帧（用于增删快照时的冷帧重组）。 */
@@ -198,11 +170,10 @@ final class IndexV2ColdCodec {
             histRows[h] = curRow;
             prevRow = curRow;
         }
-        RegionSizeOverride[] overrides = readOverrides(in, hotIndex, -1);
-        return new ColdData(auxPaths, fileKeys, records, histRows, overrides);
+        return new ColdData(auxPaths, fileKeys, records, histRows);
     }
 
-    /** 独立只读全量校验冷帧（流式滚动双缓冲，验证每一条历史快照的每个源属性拼装与全部覆盖项）。 */
+    /** 独立只读全量校验冷帧（流式滚动双缓冲，验证每一条历史快照的每个源属性拼装）。 */
     static void verifyFull(IndexV2Format.SafeDataReader in, MetadataIndex hotIndex) throws IOException {
         String[] auxPaths = IndexV2Format.readOrderedDict(in, "cold.auxPaths");
         String[] fileKeys = IndexV2Format.readOrderedDict(in, "cold.fileKeys");
@@ -233,7 +204,6 @@ final class IndexV2ColdCodec {
             }
             prevRow = curRow;
         }
-        readOverrides(in, hotIndex, -1);
     }
 
     private static ColdSourceRecord[] readDedupTable(
@@ -288,50 +258,6 @@ final class IndexV2ColdCodec {
             table[i] = new ColdSourceRecord(pathIds, sizes, mtimes, keyIds);
         }
         return table.length == dedupCount + 1 ? table : Arrays.copyOf(table, dedupCount + 1);
-    }
-
-    private static RegionSizeOverride[] readOverrides(
-            IndexV2Format.SafeDataReader in, MetadataIndex hotIndex, int filterSnapshotIdx) throws IOException {
-        int count = in.nonNegativeCount("cold.regionSizeOverrides.count");
-        if (count == 0) return new RegionSizeOverride[0];
-        int snapCount = hotIndex.snapshotCount();
-        RegionSizeOverride[] buf = filterSnapshotIdx < 0
-                ? new RegionSizeOverride[Math.min(count, IndexV2Format.SAFE_INITIAL_CAP)]
-                : new RegionSizeOverride[16];
-        int collected = 0;
-        int prevSnap = -1;
-        int prevPos = -1;
-        for (int i = 0; i < count; i++) {
-            String f = "cold.regionSizeOverrides[" + i + "]";
-            int snapIdx = in.i32(f + ".snapshotIdx");
-            int entryPos = in.i32(f + ".entryPos");
-            long exactBytes = in.i64(f + ".exactUncompressedBytes");
-            if (snapIdx < 1 || snapIdx >= snapCount) {
-                throw new IOException(f + ".snapshotIdx: out of bounds " + snapIdx);
-            }
-            int regionCount = hotIndex.snapshotAt(snapIdx).regionCount();
-            if (entryPos < 0 || entryPos >= regionCount) {
-                throw new IOException(f + ".entryPos: out of bounds " + entryPos);
-            }
-            if (exactBytes < 0) {
-                throw new IOException(f + ".exactUncompressedBytes: negative");
-            }
-            if (snapIdx < prevSnap || (snapIdx == prevSnap && entryPos <= prevPos)) {
-                throw new IOException(f + ": overrides not strictly ascending");
-            }
-            prevSnap = snapIdx;
-            prevPos = entryPos;
-            if (filterSnapshotIdx < 0 || snapIdx == filterSnapshotIdx) {
-                if (collected == buf.length) {
-                    int nextCap = filterSnapshotIdx < 0
-                            ? Math.min(count, IndexV2Format.growCap(buf.length))
-                            : IndexV2Format.growCap(buf.length);
-                    buf = Arrays.copyOf(buf, nextCap);
-                }
-                buf[collected++] = new RegionSizeOverride(snapIdx, entryPos, exactBytes);
-            }
-        }
-        return buf.length == collected ? buf : Arrays.copyOf(buf, collected);
     }
 
     static SourceMetadata materializeSourceMetadata(

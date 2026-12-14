@@ -157,15 +157,15 @@ class IndexStoreValidationTest {
         SnapshotStore store = new SnapshotStore(root);
         SnapshotManifest boundary = snapshot(0);
         boundary.setWorldName("界".repeat(21845)); // 65535 UTF-8 bytes
-        boundary.setTags(new ArrayList<>(Collections.nCopies(65535, "")));
+        boundary.setExtraTags(new ArrayList<>(Collections.nCopies(65535, "")));
         store.saveSnapshot(boundary);
         assertEquals(boundary.getWorldName(), new SnapshotStore(root).loadSnapshot(boundary.getEpochSeconds()).getWorldName());
         byte[] old = Files.readAllBytes(root.resolve("index.db"));
         for (int variant = 0; variant < 4; variant++) {
             SnapshotManifest bad = snapshot(1);
             if (variant == 0) bad.setWorldName("界".repeat(21846));
-            if (variant == 1) bad.setTags(new ArrayList<>(Collections.nCopies(65536, "")));
-            if (variant == 2) bad.getTags().add("x".repeat(65536));
+            if (variant == 1) bad.setExtraTags(new ArrayList<>(Collections.nCopies(65536, "")));
+            if (variant == 2) bad.getExtraTags().add("x".repeat(65536));
             if (variant == 3) bad.addExtraFile(new FileEntry("x".repeat(65536), LIVE_HASH, LIVE_BLOB, 1, 1));
             assertThrows(IOException.class, () -> store.saveSnapshot(bad));
             assertArrayEquals(old, Files.readAllBytes(root.resolve("index.db")));
@@ -298,7 +298,9 @@ class IndexStoreValidationTest {
             writeV1Utf(out, sn.getWorldName() != null ? sn.getWorldName() : "");
             writeV1Utf(out, sn.getMinecraftVersion() != null ? sn.getMinecraftVersion() : "");
             out.writeLong(sn.getWorldVersion());
-            List<String> tags = sn.getTags() != null ? sn.getTags() : List.of();
+            List<String> tags = new ArrayList<>();
+            if (sn.getExtraTags() != null) tags.addAll(sn.getExtraTags());
+            if (sn.isPinned()) tags.add(SnapshotManifest.PINNED_TAG);
             out.writeShort(tags.size());
             for (String t : tags) writeV1Utf(out, t);
             SnapshotManifest.Summary s = sn.getSummary() != null ? sn.getSummary() : new SnapshotManifest.Summary();

@@ -13,7 +13,7 @@ class RetentionPolicyTest {
     private SnapshotManifest snapshot(String id, long time, long size, String path) {
         SnapshotManifest sn = new SnapshotManifest(id, time, "world");
         sn.addExtraFile(new FileEntry(path, "hash", path, size, 999));
-        sn.setTags(List.of("manual"));
+        sn.setExtraTags(List.of("manual"));
         return sn;
     }
 

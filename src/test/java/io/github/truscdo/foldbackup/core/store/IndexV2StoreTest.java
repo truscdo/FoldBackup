@@ -187,7 +187,7 @@ class IndexV2StoreTest {
     }
 
     @Test
-    void coldHotLifecyclePreservesSourceMetadataRegionSizeOverridesAndDeletesCleanly() throws Exception {
+    void coldHotLifecyclePreservesSourceMetadataAndDeletesCleanly() throws Exception {
         SnapshotStore store = new SnapshotStore(root);
         store.ensureInitialized();
         String rHash = hexFor("same-content-region");
@@ -223,13 +223,14 @@ class IndexV2StoreTest {
         for (int i = 0; i < 4; i++) {
             SnapshotManifest m = reloaded.loadSnapshot(epochs[i]);
             assertNotNull(m);
-            assertEquals(uncompSizes[i], m.getRegions().getFirst().getSizeUncompressed(),
-                    "Exact uncompressed region size mismatch at epoch " + epochs[i]);
+            assertEquals(20480L, m.getRegions().getFirst().getSizeUncompressed(),
+                    "Unified reference uncompressed region size mismatch at epoch " + epochs[i]);
             List<SourceMetadata.SourceFile> sf = m.getRegions().getFirst().getSourceMetadata().files();
             // "region/c.0.0.mcc" 按路径字典序排在 "region/r.0.0.mca" 之前
             assertEquals("region/c.0.0.mcc", sf.get(0).relativePath());
             assertEquals(256L + i, sf.get(0).size());
             assertEquals("region/r.0.0.mca", sf.get(1).relativePath());
+            assertEquals(uncompSizes[i], sf.get(1).size());
             assertEquals(100L + i, sf.get(1).modifiedMillis());
         }
 
@@ -242,11 +243,13 @@ class IndexV2StoreTest {
         assertDoesNotThrow(afterDelete::verifyIndex);
 
         SnapshotManifest promoted = afterDelete.loadLatestSnapshot();
-        assertEquals(16384L, promoted.getRegions().getFirst().getSizeUncompressed());
+        assertEquals(20480L, promoted.getRegions().getFirst().getSizeUncompressed());
+        assertEquals(16384L, promoted.getRegions().getFirst().getSourceMetadata().files().get(1).size());
         assertEquals(102L, promoted.getRegions().getFirst().getSourceMetadata().files().get(1).modifiedMillis());
 
         SnapshotManifest survivingHist = afterDelete.loadSnapshot(1000L);
-        assertEquals(8192L, survivingHist.getRegions().getFirst().getSizeUncompressed());
+        assertEquals(20480L, survivingHist.getRegions().getFirst().getSizeUncompressed());
+        assertEquals(8192L, survivingHist.getRegions().getFirst().getSourceMetadata().files().get(1).size());
         assertEquals(100L, survivingHist.getRegions().getFirst().getSourceMetadata().files().get(1).modifiedMillis());
         assertEquals(2, survivingHist.getExtraFiles().size());
 
@@ -309,7 +312,8 @@ class IndexV2StoreTest {
         String rHash = hexFor("v1-region");
         String rPath = regionBlobPath(rHash);
         SnapshotManifest sOld = new SnapshotManifest("S-20260910_100000", 1000L, "world");
-        sOld.setTags(List.of("milestone", SnapshotManifest.PINNED_TAG));
+        sOld.setPinned(true);
+        sOld.setExtraTags(List.of("milestone"));
         sOld.addRegion(new RegionEntry("region/r.0.0.mca", rHash, rPath, 100, 8192,
                 regionSource("region/r.0.0.mca", 8192, 11L, "region/c.0.0.mcc", 50L)));
         sOld.setSummary(SnapshotManifest.Summary.summarize(sOld.getRegions(), sOld.getExtraFiles()));
@@ -328,8 +332,16 @@ class IndexV2StoreTest {
 
         SnapshotStore v1Store = new SnapshotStore(root);
         assertTrue(v1Store.findSnapshotHeader(1000L).pinned());
-        assertEquals(8192L, v1Store.loadSnapshot(1000L).getRegions().getFirst().getSizeUncompressed());
-        assertEquals(12288L, v1Store.loadLatestSnapshot().getRegions().getFirst().getSizeUncompressed());
+        SnapshotManifest v1Old = v1Store.loadSnapshot(1000L);
+        assertTrue(v1Old.isPinned());
+        assertEquals(List.of("milestone"), v1Old.getExtraTags());
+        SnapshotManifest v1Latest = v1Store.loadLatestSnapshot();
+        assertEquals(12288L, v1Old.getRegions().getFirst().getSizeUncompressed());
+        assertEquals(12288L, v1Latest.getRegions().getFirst().getSizeUncompressed());
+        assertEquals(50L, v1Old.getRegions().getFirst().getSourceMetadata().files().get(0).size());
+        assertEquals(8192L, v1Old.getRegions().getFirst().getSourceMetadata().files().get(1).size());
+        assertEquals(60L, v1Latest.getRegions().getFirst().getSourceMetadata().files().get(0).size());
+        assertEquals(12288L, v1Latest.getRegions().getFirst().getSourceMetadata().files().get(1).size());
 
         // 通过写入新快照触发 v1 -> v2 原地原子升级（包含自检）
         v1Store.saveSnapshot(new SnapshotManifest("S-20260910_120000", 3000L, "world"));
@@ -338,7 +350,61 @@ class IndexV2StoreTest {
         SnapshotStore upgraded = new SnapshotStore(root);
         assertDoesNotThrow(upgraded::verifyIndex);
         assertTrue(upgraded.findSnapshotHeader(1000L).pinned());
-        assertEquals(8192L, upgraded.loadSnapshot(1000L).getRegions().getFirst().getSizeUncompressed());
-        assertEquals(12288L, upgraded.loadSnapshot(2000L).getRegions().getFirst().getSizeUncompressed());
+        SnapshotManifest upgradedOld = upgraded.loadSnapshot(1000L);
+        assertTrue(upgradedOld.isPinned());
+        assertEquals(List.of("milestone"), upgradedOld.getExtraTags());
+        SnapshotManifest upgradedMid = upgraded.loadSnapshot(2000L);
+        assertEquals(12288L, upgradedOld.getRegions().getFirst().getSizeUncompressed());
+        assertEquals(12288L, upgradedMid.getRegions().getFirst().getSizeUncompressed());
+        assertEquals(50L, upgradedOld.getRegions().getFirst().getSourceMetadata().files().get(0).size());
+        assertEquals(8192L, upgradedOld.getRegions().getFirst().getSourceMetadata().files().get(1).size());
+        assertEquals(60L, upgradedMid.getRegions().getFirst().getSourceMetadata().files().get(0).size());
+        assertEquals(12288L, upgradedMid.getRegions().getFirst().getSourceMetadata().files().get(1).size());
+    }
+
+    @Test
+    void singleSnapshotMultipleRegionsSameHashDifferentSizesLifecycle() throws Exception {
+        SnapshotStore store = new SnapshotStore(root);
+        store.ensureInitialized();
+        String emptyHash = hexFor("empty-region");
+        String blobPath = regionBlobPath(emptyHash);
+        writeDummyBlob(blobPath, 128);
+
+        SnapshotManifest s0 = new SnapshotManifest("S-20260910_100000", 1000L, "world");
+        s0.addRegion(new RegionEntry("entities/r.0.0.mca", emptyHash, blobPath, 128, 8192L,
+                new SourceMetadata(List.of(
+                        new SourceMetadata.SourceFile("entities/r.0.0.mca", 8192L, 10L, "k0")))));
+        s0.addRegion(new RegionEntry("entities/r.0.1.mca", emptyHash, blobPath, 128, 40960L,
+                new SourceMetadata(List.of(
+                        new SourceMetadata.SourceFile("entities/r.0.1.mca", 40960L, 20L, "k1")))));
+        s0.setSummary(SnapshotManifest.Summary.summarize(s0.getRegions(), s0.getExtraFiles()));
+        store.saveSnapshot(s0);
+        assertDoesNotThrow(store::verifyIndex);
+
+        SnapshotManifest loaded0 = new SnapshotStore(root).loadLatestSnapshot();
+        assertEquals(2, loaded0.getRegions().size());
+        assertEquals(8192L, loaded0.getRegions().get(0).getSourceMetadata().files().getFirst().size());
+        assertEquals(40960L, loaded0.getRegions().get(1).getSourceMetadata().files().getFirst().size());
+
+        // 新增更新快照使 1000L 下沉为历史快照 (s == 1)
+        SnapshotManifest s1 = new SnapshotManifest("S-20260910_110000", 2000L, "world");
+        s1.addRegion(new RegionEntry("entities/r.0.0.mca", emptyHash, blobPath, 128, 8192L,
+                new SourceMetadata(List.of(
+                        new SourceMetadata.SourceFile("entities/r.0.0.mca", 8192L, 30L, "k0")))));
+        s1.setSummary(SnapshotManifest.Summary.summarize(s1.getRegions(), s1.getExtraFiles()));
+        store.saveSnapshot(s1);
+        assertDoesNotThrow(store::verifyIndex);
+
+        SnapshotManifest hist1000 = new SnapshotStore(root).loadSnapshot(1000L);
+        assertEquals(8192L, hist1000.getRegions().get(0).getSourceMetadata().files().getFirst().size());
+        assertEquals(40960L, hist1000.getRegions().get(1).getSourceMetadata().files().getFirst().size());
+
+        // 删除 2000L 使 1000L 重新晋升回最新快照 (s == 0)
+        store.deleteSnapshot(2000L);
+        assertDoesNotThrow(store::verifyIndex);
+        SnapshotManifest repromoted = new SnapshotStore(root).loadLatestSnapshot();
+        assertEquals(1000L, repromoted.getEpochSeconds());
+        assertEquals(8192L, repromoted.getRegions().get(0).getSourceMetadata().files().getFirst().size());
+        assertEquals(40960L, repromoted.getRegions().get(1).getSourceMetadata().files().getFirst().size());
     }
 }

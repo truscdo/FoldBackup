@@ -127,12 +127,7 @@ public class IndexStore implements AutoCloseable {
             if (snapIdx == 0) return hot.materializeLatestSnapshot();
             if (hot.isFromV1()) {
                 MetadataIndex.V1ColdData v1 = hot.v1ColdData();
-                int regionCount = hot.snapshotAt(snapIdx).regionCount();
-                Map<Integer, Long> overrides = new HashMap<>();
-                for (int r = 0; r < regionCount; r++) {
-                    overrides.put(r, v1.regionUncompressedBySnap()[snapIdx][r]);
-                }
-                return hot.materializeSnapshot(snapIdx, v1.sourceMetadataBySnap()[snapIdx], overrides);
+                return hot.materializeSnapshot(snapIdx, v1.sourceMetadataBySnap()[snapIdx]);
             }
 
             if (Files.notExists(path)) {
@@ -158,9 +153,9 @@ public class IndexStore implements AutoCloseable {
                 try (var frame = new IndexV2Format.FrameReader(
                         raw, header70, diskHeader.coldCompressedLen(), diskHeader.coldUncompressedLen(),
                         diskHeader.coldCompressed(), "cold")) {
-                    var extras = IndexV2ColdCodec.decodeSingleHistoricalSnapshot(frame.data(), hot, snapIdx);
+                    SourceMetadata[] sourceMetas = IndexV2ColdCodec.decodeSingleHistoricalSnapshot(frame.data(), hot, snapIdx);
                     frame.finishAndVerifyChecksum();
-                    return hot.materializeSnapshot(snapIdx, extras.sourceMetadata(), extras.regionSizeOverrides());
+                    return hot.materializeSnapshot(snapIdx, sourceMetas);
                 }
             } catch (IOException | RuntimeException e) {
                 invalidateCache();
@@ -483,9 +478,15 @@ public class IndexStore implements AutoCloseable {
                 String mv = in.utf(field + ".mcVersion");
                 in.i64(field + ".worldVersion"); // v2 忽略未使用的 worldVersion
                 int tagCount = in.u16(field + ".tags_count");
-                List<String> tags = new ArrayList<>(tagCount);
+                boolean pinned = false;
+                List<String> extraTags = new ArrayList<>(tagCount);
                 for (int j = 0; j < tagCount; j++) {
-                    tags.add(in.utf(field + ".tags[" + j + "]"));
+                    String tag = in.utf(field + ".tags[" + j + "]");
+                    if (SnapshotManifest.PINNED_TAG.equals(tag)) {
+                        pinned = true;
+                    } else {
+                        extraTags.add(tag);
+                    }
                 }
 
                 SnapshotManifest.Summary summary = new SnapshotManifest.Summary();
@@ -501,7 +502,8 @@ public class IndexStore implements AutoCloseable {
                 int entryCount = in.count(field + ".entry_count", 32);
                 SnapshotManifest manifest = new SnapshotManifest(sid, timeSeconds, wn);
                 manifest.setMinecraftVersion(mv.isEmpty() ? null : mv);
-                manifest.setTags(tags);
+                manifest.setPinned(pinned);
+                manifest.setExtraTags(extraTags);
                 manifest.setSummary(summary);
                 for (int j = 0; j < entryCount; j++) {
                     String hash = IndexInput.decode(in.bytes(32, field + ".entries[" + j + "]"),

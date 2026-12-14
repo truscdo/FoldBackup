@@ -236,7 +236,7 @@ class SnapshotStoreTest {
         SnapshotStore store = new SnapshotStore(tempDir, disk);
         store.ensureInitialized();
         SnapshotManifest manifest = withFile("S-20260902_120000", 1_000L, "keep");
-        manifest.setTags(List.of("manual", "milestone"));
+        manifest.setExtraTags(List.of("manual", "milestone"));
         store.saveSnapshot(manifest);
         int savesAfterCreate = disk.saves;
 
@@ -249,7 +249,7 @@ class SnapshotStoreTest {
         SnapshotManifest reloadedManifest = reloaded.loadSnapshot(1_000L);
         assertNotNull(reloadedManifest);
         assertTrue(reloadedManifest.isPinned());
-        assertEquals(List.of("manual", "milestone", SnapshotManifest.PINNED_TAG), reloadedManifest.getTags());
+        assertEquals(List.of("manual", "milestone"), reloadedManifest.getExtraTags());
 
         IOException deleteError = assertThrows(IOException.class, () -> store.deleteSnapshot(1_000L));
         assertInstanceOf(SnapshotStore.SnapshotPinnedException.class, deleteError);
@@ -263,7 +263,11 @@ class SnapshotStoreTest {
 
         SnapshotManifest unpinnedReloaded = new SnapshotStore(tempDir).loadSnapshot(1_000L);
         assertFalse(unpinnedReloaded.isPinned());
-        assertEquals(List.of("manual", "milestone"), unpinnedReloaded.getTags());
+        assertEquals(List.of("manual", "milestone"), unpinnedReloaded.getExtraTags());
+
+        SnapshotManifest badExtraTag = snapshot("S-20260902_120001", 2_000L);
+        badExtraTag.setExtraTags(List.of(SnapshotManifest.PINNED_TAG));
+        assertThrows(IOException.class, () -> store.saveSnapshot(badExtraTag));
 
         var gc = store.deleteSnapshot(1_000L);
         assertTrue(gc.isClean());

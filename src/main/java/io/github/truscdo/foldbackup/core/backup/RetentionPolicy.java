@@ -9,7 +9,7 @@ import java.util.Objects;
 
 /**
  * 自动清理配置：主动抽稀（{@link ThinningPolicy}）与硬边界限制（年龄/容量/剩余空间）。
- * 带有 {@link SnapshotManifest#PINNED_TAG} 标记的受保护快照豁免全部自动清理；
+ * 带有 {@code pinned} 保护标记的受保护快照豁免全部自动清理；
  * 普通标签不提供豁免。
  */
 public final class RetentionPolicy {

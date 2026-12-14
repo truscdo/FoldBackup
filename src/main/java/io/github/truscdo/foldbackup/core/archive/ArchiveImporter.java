@@ -370,8 +370,9 @@ public class ArchiveImporter {
 
     /**
      * Compares the target state declared by an archive with an existing online snapshot.
-     * Region and file content identity, uncompressed size and source metadata decide;
-     * {@code tags} do not.
+     * Regions compare content identity and source metadata (all same-hash regions share the
+     * physical blob reference uncompressed size in the index), while extra files compare
+     * content identity, uncompressed size and source metadata; {@code tags} do not decide.
      */
     private static boolean sameTarget(SnapshotManifest existing, ArchiveSnapshot meta) {
         if (existing.getEpochSeconds() != meta.epoch
@@ -385,7 +386,6 @@ public class ArchiveImporter {
         for (var info : meta.regions) {
             RegionEntry found = regionsByPath.get(info.filename);
             if (found == null || !Objects.equals(found.getContentHash(), info.contentHash)
-                    || found.getSizeUncompressed() != info.sizeUncompressed
                     || !Objects.equals(found.getSourceMetadata(), ArchiveObjects.metadata(info.sourceMetadata))) return false;
         }
         List<FileEntry> existingFiles = existing.getExtraFiles() == null ? List.of() : existing.getExtraFiles();
@@ -416,7 +416,7 @@ public class ArchiveImporter {
         manifest.setMinecraftVersion(meta.minecraftVersion);
         manifest.setWorldVersion(meta.worldVersion);
         if (meta.tags != null) {
-            manifest.setTags(new ArrayList<>(meta.tags.stream()
+            manifest.setExtraTags(new ArrayList<>(meta.tags.stream()
                     .filter(tag -> !SnapshotManifest.PINNED_TAG.equals(tag))
                     .toList()));
         }

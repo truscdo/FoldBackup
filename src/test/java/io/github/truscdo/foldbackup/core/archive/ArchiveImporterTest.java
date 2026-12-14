@@ -6,6 +6,7 @@ import io.github.truscdo.foldbackup.core.format.LrhTestSupport;
 import io.github.truscdo.foldbackup.core.format.LrhdTestSupport;
 import io.github.truscdo.foldbackup.core.format.Region;
 import io.github.truscdo.foldbackup.core.format.RegionStream;
+import io.github.truscdo.foldbackup.core.format.ZstdStream;
 import io.github.truscdo.foldbackup.core.store.BlobStore;
 import io.github.truscdo.foldbackup.core.store.RegionEntry;
 import io.github.truscdo.foldbackup.core.store.SnapshotManifest;
@@ -14,7 +15,10 @@ import io.github.truscdo.foldbackup.core.store.SourceMetadata;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -131,7 +135,7 @@ class ArchiveImporterTest {
                 meta -> meta.tags = List.of("keep-me"));
         assertEquals(0, new ArchiveImporter(archive, store, 4).importAll(), "tags do not make a conflict");
         SnapshotManifest existing = new SnapshotStore(store).loadSnapshot(BASE_EPOCH);
-        assertTrue(existing.getTags() == null || existing.getTags().isEmpty(), "skipping does not rewrite tags");
+        assertTrue(existing.getExtraTags() == null || existing.getExtraTags().isEmpty(), "skipping does not rewrite tags");
     }
 
     @Test void duplicateFullArchivesWithIdenticalMetadataAreDeduplicated() throws Exception {
@@ -285,7 +289,8 @@ class ArchiveImporterTest {
         }
 
         SnapshotManifest manifest = new SnapshotManifest(BASE, BASE_EPOCH, "world");
-        manifest.setTags(List.of("milestone", SnapshotManifest.PINNED_TAG));
+        manifest.setPinned(true);
+        manifest.setExtraTags(List.of("milestone"));
         manifest.addRegion(new RegionEntry("region/r.0.0.mca", regionHash, blobPath, lrhBytes.length, 8192));
         store.saveSnapshot(manifest);
         assertTrue(store.loadSnapshot(BASE_EPOCH).isPinned());
@@ -310,6 +315,91 @@ class ArchiveImporterTest {
         SnapshotManifest imported = new SnapshotStore(importedStore).loadSnapshot(BASE_EPOCH);
         assertNotNull(imported);
         assertFalse(imported.isPinned(), "Imported snapshot must not inherit pinned tag");
-        assertEquals(List.of("milestone"), imported.getTags());
+        assertEquals(List.of("milestone"), imported.getExtraTags());
+    }
+
+    @Test void idempotentReimportSucceedsForSameHashDifferentSizeRegionsAndStillRejectsRealConflicts() throws Exception {
+        Path archive = Files.createDirectory(temp.resolve("reimport-archive"));
+        Path store = temp.resolve("reimport-store");
+
+        Region empty = new Region(0, 0, 0);
+        String emptyHash = hash(empty);
+        byte[] fileBytes = "hello".getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream compressedFile = new ByteArrayOutputStream();
+        String fileHash = ZstdStream.write(new ByteArrayInputStream(fileBytes), compressedFile, 3).hash();
+
+        SourceMetadata src0 = new SourceMetadata(List.of(
+                new SourceMetadata.SourceFile("entities/r.0.0.mca", 8192L, 100L, "k0")));
+        SourceMetadata src1 = new SourceMetadata(List.of(
+                new SourceMetadata.SourceFile("entities/r.0.1.mca", 40960L, 200L, "k1")));
+        SourceMetadata srcFile = new SourceMetadata(List.of(
+                new SourceMetadata.SourceFile("level.dat", fileBytes.length, 300L, "kf")));
+
+        var base = new ArchiveSnapshot();
+        base.type = "full";
+        base.sourceSnapshotId = BASE;
+        base.epoch = BASE_EPOCH;
+        base.world = "world";
+        base.regionCount = 2;
+        base.regions.add(new ArchiveSnapshot.RegionInfo("entities/r.0.0.mca", 8192L, emptyHash, src0));
+        base.regions.add(new ArchiveSnapshot.RegionInfo("entities/r.0.1.mca", 40960L, emptyHash, src1));
+        base.files.add(new ArchiveSnapshot.FileInfo("level.dat", fileBytes.length, fileHash, srcFile));
+
+        Path fullTar = archive.resolve(ArchiveCreator.fullTarName(BASE));
+        writeArchive(fullTar, ArchiveSnapshotCodec.encode(base),
+                Map.of(
+                        ArchiveCreator.regionObjectPath(emptyHash), LrhTestSupport.writeRegionLinearBytes(empty, 3),
+                        ArchiveCreator.fileObjectPath(fileHash), compressedFile.toByteArray()));
+
+        assertEquals(1, new ArchiveImporter(archive, store, 4).importAll());
+        SnapshotManifest importedBase = new SnapshotStore(store).loadSnapshot(BASE_EPOCH);
+        assertNotNull(importedBase);
+        assertEquals(8192L, importedBase.getRegions().get(0).getSizeUncompressed());
+        assertEquals(8192L, importedBase.getRegions().get(1).getSizeUncompressed());
+        assertEquals(src1, importedBase.getRegions().get(1).getSourceMetadata());
+
+        // 追加基于 BASE 的差分归档后再次执行全量导入，BASE 应幂等跳过且 diff 成功导入
+        Region changed0 = region(new byte[]{2});
+        var diff = new ArchiveSnapshot();
+        diff.type = "diff";
+        diff.sourceSnapshotId = TARGET;
+        diff.epoch = TARGET_EPOCH;
+        diff.baseEpoch = BASE_EPOCH;
+        diff.world = "world";
+        diff.regionCount = 2;
+        diff.regions.add(new ArchiveSnapshot.RegionInfo("entities/r.0.0.mca", 12288L, hash(changed0), src0));
+        diff.regions.add(new ArchiveSnapshot.RegionInfo("entities/r.0.1.mca", 40960L, emptyHash, src1));
+        diff.files.add(new ArchiveSnapshot.FileInfo("level.dat", fileBytes.length, fileHash, srcFile));
+        writeArchive(archive.resolve(ArchiveCreator.diffTarName(BASE, TARGET)), ArchiveSnapshotCodec.encode(diff),
+                Map.of("entities/diff.lrhd", LrhdTestSupport.write(3, List.of(
+                        new LrhdTestSupport.ChunkEntry(0, 0, 0, 0, 20, new byte[]{2})))));
+
+        assertEquals(1, new ArchiveImporter(archive, store, 4).importAll());
+        SnapshotStore reloaded = new SnapshotStore(store);
+        assertEquals(2, reloaded.listSnapshots().size());
+        assertNotNull(reloaded.loadSnapshot(TARGET_EPOCH));
+
+        // 反向守护 1：篡改 region 的 contentHash 必须触发冲突中止
+        byte[] cleanBaseBytes = Files.readAllBytes(fullTar);
+        rewriteSnapshot(fullTar, meta -> meta.regions.get(1).contentHash = HashUtil.xxHash128Hex(new byte[]{9}));
+        IOException hashConflict = assertThrows(IOException.class,
+                () -> new ArchiveImporter(archive, store, 4).importAll());
+        assertTrue(hashConflict.getMessage().contains("already exists with different content"), hashConflict.getMessage());
+
+        // 反向守护 2：篡改 region 的 sourceMetadata 必须触发冲突中止
+        Files.write(fullTar, cleanBaseBytes);
+        rewriteSnapshot(fullTar, meta -> meta.regions.get(1).sourceMetadata = new SourceMetadata(List.of(
+                new SourceMetadata.SourceFile("entities/r.0.1.mca", 40960L, 999L, "k1"))));
+        IOException metaConflict = assertThrows(IOException.class,
+                () -> new ArchiveImporter(archive, store, 4).importAll());
+        assertTrue(metaConflict.getMessage().contains("already exists with different content"), metaConflict.getMessage());
+
+        // 反向守护 3：篡改非region文件的 sizeUncompressed 必须触发冲突中止
+        Files.write(fullTar, cleanBaseBytes);
+        rewriteSnapshot(fullTar, meta -> meta.files.get(0).sizeUncompressed = fileBytes.length + 1L);
+        IOException fileSizeConflict = assertThrows(IOException.class,
+                () -> new ArchiveImporter(archive, store, 4).importAll());
+        assertTrue(fileSizeConflict.getMessage().contains("already exists with different content"),
+                fileSizeConflict.getMessage());
     }
 }
