@@ -441,4 +441,41 @@ class EntityRollbackStorageTest {
         }
         assertArrayEquals(oldEntities, Files.readAllBytes(entities));
     }
+
+    @Test void collectStagedFilesIgnoresTransientFilterFilesAndUnrelatedArtifacts() throws Exception {
+        Path world = temp.resolve("world-stage-filter");
+        Path blocks = world.resolve("region/r.0.0.mca");
+        Path entities = world.resolve("entities/r.0.0.mca");
+        Path stageNew = world.resolve(".foldbackup-rollback-test.wip/new");
+        Files.createDirectories(stageNew.resolve("region"));
+        Files.createDirectories(stageNew.resolve("entities"));
+
+        // 模拟 McaStreamWriter 写出的正式区域/外部块产物，以及杀毒软件或 Windows 过滤驱动留下的瞬态文件
+        Files.write(stageNew.resolve("region/r.0.0.mca"), new byte[]{1});
+        Files.write(stageNew.resolve("region/c.1.0.mcc"), new byte[]{2});
+        Files.write(stageNew.resolve("entities/r.0.0.mca"), new byte[]{3});
+        Files.write(stageNew.resolve("entities/c.0.0.mcc"), new byte[]{4});
+        Files.write(stageNew.resolve("entities/R.0.0.MCA.15284738315906148291.WIP.tmp"), new byte[]{5});
+        Files.write(stageNew.resolve("entities/r.0.0.mca.99999.wip"), new byte[]{6});
+        Files.write(stageNew.resolve("entities/C.0.0.MCC.99999.WIP.tmp"), new byte[]{7});
+        Files.write(stageNew.resolve("entities/c.0.0.mcc.11111.wip"), new byte[]{8});
+        Files.write(stageNew.resolve("entities/c.32.0.mcc"), new byte[]{9}); // 非当前 (0, 0) 区域
+        Files.write(stageNew.resolve("entities/r.1.0.mca"), new byte[]{10}); // 非本次 updates 目标
+
+        var updates = List.of(
+                new McaRegionUpdate(blocks, 0, 0, 1000, 0, new byte[]{1}, 0),
+                new McaRegionUpdate(entities, 0, 0, 1000, 0, new byte[]{3}, 0));
+
+        List<Path> collected = OfflineRollbackWriter.collectStagedFiles(world, stageNew, updates);
+        assertEquals(List.of(
+                Path.of("entities/c.0.0.mcc"),
+                Path.of("region/c.1.0.mcc"),
+                Path.of("entities/r.0.0.mca"),
+                Path.of("region/r.0.0.mca")), collected);
+
+        // 若预期 staged .mca 文件实际缺失，必须显式报错而不是静默跳过
+        Files.delete(stageNew.resolve("entities/r.0.0.mca"));
+        assertThrows(NoSuchFileException.class,
+                () -> OfflineRollbackWriter.collectStagedFiles(world, stageNew, updates));
+    }
 }

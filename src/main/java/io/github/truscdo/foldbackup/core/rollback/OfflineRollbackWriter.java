@@ -97,9 +97,41 @@ final class OfflineRollbackWriter implements AutoCloseable {
     record EntityScan(Set<UUID> conflicts, byte[] targetChunk) {}
 
     private Path relativeTarget(Path target) throws IOException {
+        return relativeTarget(dimensionDir, target);
+    }
+
+    private static Path relativeTarget(Path dimensionDir, Path target) throws IOException {
         Path absolute = target.toAbsolutePath().normalize();
         if (!absolute.startsWith(dimensionDir)) throw new IOException("Rollback target is outside dimension: " + target);
         return dimensionDir.relativize(absolute);
+    }
+
+    /**
+     * Collects only the intended {@code .mca} targets and matching {@code .mcc} sidecars from the
+     * staging output directory so transient files created by external scanners or filters cannot be
+     * scheduled for installation.
+     */
+    static List<Path> collectStagedFiles(Path dimensionDir, Path stageNew,
+            List<McaRegionUpdate> updates) throws IOException {
+        Path normalizedDimension = dimensionDir.toAbsolutePath().normalize();
+        Path normalizedStageNew = stageNew.toAbsolutePath().normalize();
+        Set<Path> collected = new LinkedHashSet<>();
+        for (McaRegionUpdate update : updates) {
+            Path relative = relativeTarget(normalizedDimension, update.source());
+            Path stagedRegion = normalizedStageNew.resolve(relative);
+            if (!Files.isRegularFile(stagedRegion)) {
+                throw new NoSuchFileException(stagedRegion.toString());
+            }
+            collected.add(relative);
+            for (Path mcc : McaHasher.findMccFilesForRegion(
+                    stagedRegion.getParent(), update.regionX(), update.regionZ())) {
+                collected.add(normalizedStageNew.relativize(mcc));
+            }
+        }
+        return collected.stream()
+                .sorted(Comparator.<Path, Boolean>comparing(p -> p.toString().endsWith(".mca"))
+                        .thenComparing(Path::toString))
+                .toList();
     }
 
     void write(McaRegionUpdate blocks, McaRegionUpdate entities, McaRegionUpdate poi,
@@ -114,6 +146,7 @@ final class OfflineRollbackWriter implements AutoCloseable {
         if (updates.isEmpty()) return;
         // The normal backup filter excludes .wip directories, including recovery files left after a crash.
         Path stage = Files.createDirectory(dimensionDir.resolve(".foldbackup-rollback-" + UUID.randomUUID() + ".wip"));
+        Path stageNew = stage.resolve("new");
         List<Path> changed = new ArrayList<>();
         Map<Path, Boolean> existed = new LinkedHashMap<>();
         boolean preserve = false;
@@ -121,17 +154,12 @@ final class OfflineRollbackWriter implements AutoCloseable {
         try {
             for (McaRegionUpdate update : updates) {
                 Path relative = relativeTarget(update.source());
-                Path destination = stage.resolve("new").resolve(relative);
+                Path destination = stageNew.resolve(relative);
                 McaStreamWriter.write(destination, update.regionX(), update.regionZ(), update.mtimeMillis(),
                         compression, update.stream());
             }
 
-            List<Path> files;
-            try (var paths = Files.walk(stage.resolve("new"))) {
-                files = paths.filter(Files::isRegularFile).map(p -> stage.resolve("new").relativize(p))
-                        .sorted(Comparator.<Path, Boolean>comparing(p -> p.toString().endsWith(".mca"))
-                                .thenComparing(Path::toString)).toList();
-            }
+            List<Path> files = collectStagedFiles(dimensionDir, stageNew, updates);
             Set<Path> stagedFiles = new HashSet<>(files);
             Set<Path> staleMcc = new TreeSet<>();
             for (McaRegionUpdate update : updates) {
@@ -165,7 +193,7 @@ final class OfflineRollbackWriter implements AutoCloseable {
             for (Path relative : files) {
                 Path target = dimensionDir.resolve(relative);
                 Files.createDirectories(target.getParent());
-                move.move(stage.resolve("new").resolve(relative), target);
+                move.move(stageNew.resolve(relative), target);
                 changed.add(relative);
             }
             for (Path relative : staleMcc) {
