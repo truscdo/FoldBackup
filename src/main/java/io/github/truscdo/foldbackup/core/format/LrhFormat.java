@@ -4,6 +4,8 @@ import com.github.luben.zstd.ZstdInputStream;
 import com.github.luben.zstd.ZstdOutputStream;
 import java.io.*;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.*;
 import java.util.Arrays;
@@ -136,8 +138,9 @@ public final class LrhFormat {
     }
 
     public static RegionStream.Summary read(Path path, RegionStream.Consumer consumer) throws IOException {
-        try (InputStream in = Files.newInputStream(path)) {
-            return read(in, Files.size(path), consumer);
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
+             InputStream in = new BufferedInputStream(Channels.newInputStream(channel))) {
+            return read(in, channel.size(), consumer);
         }
     }
 

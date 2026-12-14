@@ -62,13 +62,14 @@ public class IndexStore implements AutoCloseable {
             invalidateCache();
             return MetadataIndex.empty();
         }
-        long fileSize = Files.size(path);
-        if (fileSize < IndexV2Format.PREFIX_SIZE) {
-            invalidateCache();
-            throw new IOException("Corrupt index.db: truncated prefix (" + fileSize + " bytes)");
-        }
 
-        try (InputStream raw = new BufferedInputStream(Files.newInputStream(path))) {
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            long fileSize = channel.size();
+            if (fileSize < IndexV2Format.PREFIX_SIZE) {
+                invalidateCache();
+                throw new IOException("Corrupt index.db: truncated prefix (" + fileSize + " bytes)");
+            }
+            InputStream raw = new BufferedInputStream(Channels.newInputStream(channel));
             byte[] prefix = new byte[IndexV2Format.PREFIX_SIZE];
             IndexV2Format.readFullyRaw(raw, prefix, "header.prefix");
             if (prefix[0] != 'M' || prefix[1] != 'C' || prefix[2] != 'B' || prefix[3] != 'I') {
@@ -134,13 +135,13 @@ public class IndexStore implements AutoCloseable {
                 invalidateCache();
                 throw new IOException("Index file index.db is missing");
             }
-            long fileSize = Files.size(path);
-            if (fileSize < IndexV2Format.ENVELOPE_OVERHEAD) {
-                invalidateCache();
-                throw new IOException("Corrupt index.db v2: file too small");
-            }
 
             try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+                long fileSize = channel.size();
+                if (fileSize < IndexV2Format.ENVELOPE_OVERHEAD) {
+                    invalidateCache();
+                    throw new IOException("Corrupt index.db v2: file too small");
+                }
                 byte[] header70 = readHeader70(channel);
                 IndexV2Format.HeaderInfo diskHeader = IndexV2Format.parseHeader(header70, fileSize);
                 if (!diskHeader.sameIdentity(hot.headerInfo())) {
@@ -170,8 +171,11 @@ public class IndexStore implements AutoCloseable {
         if (Files.notExists(path)) {
             throw new IOException("Index file index.db is missing");
         }
-        long fileSize = Files.size(path);
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            long fileSize = channel.size();
+            if (fileSize < IndexV2Format.ENVELOPE_OVERHEAD) {
+                throw new IOException("Corrupt index.db v2: file too small");
+            }
             byte[] header70 = readHeader70(channel);
             IndexV2Format.HeaderInfo diskHeader = IndexV2Format.parseHeader(header70, fileSize);
             if (!diskHeader.sameIdentity(currentHot.headerInfo())) {
@@ -202,12 +206,13 @@ public class IndexStore implements AutoCloseable {
             if (targetFile.equals(path)) invalidateCache();
             throw new IOException("Index file does not exist: " + targetFile);
         }
-        long fileSize = Files.size(targetFile);
-        if (fileSize < IndexV2Format.PREFIX_SIZE) {
-            if (targetFile.equals(path)) invalidateCache();
-            throw new IOException("Corrupt index file: truncated prefix");
-        }
-        try (InputStream raw = new BufferedInputStream(Files.newInputStream(targetFile))) {
+        try (FileChannel channel = FileChannel.open(targetFile, StandardOpenOption.READ)) {
+            long fileSize = channel.size();
+            if (fileSize < IndexV2Format.PREFIX_SIZE) {
+                if (targetFile.equals(path)) invalidateCache();
+                throw new IOException("Corrupt index file: truncated prefix");
+            }
+            InputStream raw = new BufferedInputStream(Channels.newInputStream(channel));
             byte[] prefix = new byte[IndexV2Format.PREFIX_SIZE];
             IndexV2Format.readFullyRaw(raw, prefix, "header.prefix");
             if (prefix[0] != 'M' || prefix[1] != 'C' || prefix[2] != 'B' || prefix[3] != 'I') {

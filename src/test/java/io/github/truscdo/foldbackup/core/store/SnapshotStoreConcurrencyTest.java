@@ -244,10 +244,292 @@ class SnapshotStoreConcurrencyTest {
         assertEquals(2, new SnapshotStore(root).listSnapshots().size());
     }
 
+    @Test
+    void concurrentHistoricalColdReadsAndWritesSucceedWithoutConflict() throws Exception {
+        SnapshotStore store = new SnapshotStore(root);
+        for (int i = 1; i <= 3; i++) {
+            SnapshotManifest m = snapshot(i);
+            String h = hexFor("hist-" + i);
+            m.addExtraFile(new FileEntry("data/hist-" + i + ".dat", h, filePath(h), 128L * i, 256L * i,
+                    new SourceMetadata(List.of(new SourceMetadata.SourceFile(
+                            "data/hist-" + i + ".dat", 256L * i, 10_000L + i, "fk-" + i)))));
+            store.saveSnapshot(m);
+        }
+        SnapshotStore externalReader = new SnapshotStore(root);
+
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
+            List<Future<?>> tasks = new ArrayList<>();
+            tasks.add(pool.submit(() -> {
+                start.await();
+                for (int i = 10; i < 40; i++) {
+                    SnapshotManifest m = snapshot(i);
+                    String h = hexFor("dyn-" + i);
+                    m.addExtraFile(new FileEntry("data/dyn.dat", h, filePath(h), 64, 128,
+                            new SourceMetadata(List.of(new SourceMetadata.SourceFile(
+                                    "data/dyn.dat", 128, 20_000L + i, "fk-dyn")))));
+                    store.saveSnapshot(m);
+                    store.setPinned(1L, i % 2 == 0);
+                    if (i >= 12) {
+                        store.deleteSnapshot(i - 2L);
+                    }
+                }
+                return null;
+            }));
+            for (int r = 0; r < 3; r++) {
+                SnapshotStore readerStore = (r == 2) ? externalReader : store;
+                tasks.add(pool.submit(() -> {
+                    start.await();
+                    for (int i = 0; i < 120; i++) {
+                        long targetEpoch = (i % 2 == 0) ? 1L : 2L;
+                        SnapshotManifest loaded = readerStore.loadSnapshot(targetEpoch);
+                        assertNotNull(loaded);
+                        SourceMetadata src = loaded.getExtraFiles().getFirst().getSourceMetadata();
+                        assertEquals(1, src.files().size());
+                        assertEquals(10_000L + targetEpoch, src.files().getFirst().modifiedMillis());
+                    }
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (Future<?> task : tasks) {
+                task.get(30, TimeUnit.SECONDS);
+            }
+        }
+        assertDoesNotThrow(store::verifyIndex);
+    }
+
+    @Test
+    void historicalReadInsideWriteSessionDoesNotDeadlockOrOverlapLock() throws Exception {
+        SnapshotStore store = new SnapshotStore(root);
+        for (int i = 1; i <= 2; i++) {
+            SnapshotManifest m = snapshot(i);
+            String h = hexFor("in-session-" + i);
+            m.addExtraFile(new FileEntry("level.dat", h, filePath(h), 32, 64,
+                    new SourceMetadata(List.of(new SourceMetadata.SourceFile("level.dat", 64, 500L + i, "fk")))));
+            store.saveSnapshot(m);
+        }
+
+        try (SnapshotStore.WriteSession ignored = store.beginWrite()) {
+            SnapshotManifest historical = store.loadSnapshot(1L);
+            assertNotNull(historical);
+            assertEquals(501L, historical.getExtraFiles().getFirst().getSourceMetadata().files().getFirst().modifiedMillis());
+        }
+    }
+
+    @Test
+    void crossProcessHistoricalColdReadWaitsAndTimesOutOnExternalWriter() throws Exception {
+        SnapshotStore store = new SnapshotStore(root);
+        SnapshotManifest s10 = snapshot(10);
+        String h10 = hexFor("xp-hist-10");
+        s10.addExtraFile(new FileEntry("data/hist-10.dat", h10, filePath(h10), 128, 256,
+                new SourceMetadata(List.of(new SourceMetadata.SourceFile(
+                        "data/hist-10.dat", 256, 10_010L, "fk-10")))));
+        store.saveSnapshot(s10);
+        SnapshotManifest s20 = snapshot(20);
+        String h20 = hexFor("xp-latest-20");
+        s20.addExtraFile(new FileEntry("data/latest-20.dat", h20, filePath(h20), 64, 128,
+                new SourceMetadata(List.of(new SourceMetadata.SourceFile(
+                        "data/latest-20.dat", 128, 10_020L, "fk-20")))));
+        store.saveSnapshot(s20);
+
+        SnapshotStore shortTimeoutStore = new SnapshotStore(
+                root, new IndexStore(root.resolve("index.db")), new BlobMaintenance(root), 200L);
+        SnapshotStore waitingStore = new SnapshotStore(root);
+
+        Process child = startWriter();
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        try {
+            BufferedReader output = new BufferedReader(new InputStreamReader(child.getInputStream()));
+            assertEquals("READY", pool.submit(output::readLine).get(10, TimeUnit.SECONDS));
+            child.getOutputStream().write(1);
+            child.getOutputStream().flush();
+            assertEquals("LOCKED", pool.submit(output::readLine).get(10, TimeUnit.SECONDS));
+
+            // 1. 跨进程写锁持有期间，首次读冷帧进入轮询并超时
+            long start = System.nanoTime();
+            assertThrows(RepositoryBusyException.class, () -> shortTimeoutStore.loadSnapshot(10L));
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue(elapsedMillis >= 150L, "Cross-process cold read must wait for timeout, waited " + elapsedMillis + "ms");
+
+            // 2. 最新快照走热缓存无锁直读，不受外部写锁阻塞
+            SnapshotManifest latest = shortTimeoutStore.loadSnapshot(20L);
+            assertNotNull(latest);
+            assertEquals(10_020L, latest.getExtraFiles().getFirst().getSourceMetadata().files().getFirst().modifiedMillis());
+
+            // 3. 长超时读阻塞在跨进程文件锁轮询期间，后续短超时读在 monitor 等待队列上超时而不互相破坏状态
+            Future<SnapshotManifest> waitingRead = pool.submit(() -> waitingStore.loadSnapshot(10L));
+            try {
+                assertThrows(TimeoutException.class, () -> waitingRead.get(150, TimeUnit.MILLISECONDS));
+                assertThrows(RepositoryBusyException.class, () -> shortTimeoutStore.loadSnapshot(10L));
+            } finally {
+                child.getOutputStream().write(1);
+                child.getOutputStream().flush();
+            }
+
+            // 4. 外部进程提交新快照并释放写锁后，阻塞读恢复并自动重载一致视图读出历史冷帧
+            SnapshotManifest loaded = waitingRead.get(10, TimeUnit.SECONDS);
+            assertNotNull(loaded);
+            assertEquals(10_010L, loaded.getExtraFiles().getFirst().getSourceMetadata().files().getFirst().modifiedMillis());
+            assertTrue(child.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, child.exitValue());
+            assertEquals(3, new SnapshotStore(root).listSnapshots().size());
+        } finally {
+            child.destroyForcibly();
+            child.waitFor(10, TimeUnit.SECONDS);
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void crossProcessSharedReadLocksAllowConcurrentReadersAndBlockExternalWriters() throws Exception {
+        SnapshotStore store = new SnapshotStore(root);
+        SnapshotManifest s10 = snapshot(10);
+        String h10 = hexFor("xp-read-10");
+        s10.addExtraFile(new FileEntry("data/read-10.dat", h10, filePath(h10), 128, 256,
+                new SourceMetadata(List.of(new SourceMetadata.SourceFile(
+                        "data/read-10.dat", 256, 10_010L, "fk-10")))));
+        store.saveSnapshot(s10);
+        store.saveSnapshot(snapshot(20));
+
+        SnapshotStore shortTimeoutWriter = new SnapshotStore(
+                root, new IndexStore(root.resolve("index.db")), new BlobMaintenance(root), 200L);
+        SnapshotStore waitingWriter = new SnapshotStore(root);
+
+        Process child = startReader("hold-lock");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            BufferedReader output = new BufferedReader(new InputStreamReader(child.getInputStream()));
+            assertEquals("READY", pool.submit(output::readLine).get(10, TimeUnit.SECONDS));
+            child.getOutputStream().write(1);
+            child.getOutputStream().flush();
+            assertEquals("LOCKED", pool.submit(output::readLine).get(10, TimeUnit.SECONDS));
+
+            // 外部进程持有共享读锁期间，本进程冷帧共享读必须并发成功
+            SnapshotManifest concurrentRead = waitingWriter.loadSnapshot(10L);
+            assertNotNull(concurrentRead);
+            assertEquals(10_010L, concurrentRead.getExtraFiles().getFirst().getSourceMetadata().files().getFirst().modifiedMillis());
+
+            // 外部进程持有共享读锁期间，本进程写锁必须等待超时失败
+            long start = System.nanoTime();
+            assertThrows(RepositoryBusyException.class, shortTimeoutWriter::beginWrite);
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue(elapsedMillis >= 150L, "Writer must wait for shared read lock timeout, waited " + elapsedMillis + "ms");
+
+            // 排队的写会话等待外部读锁释放后完成提交
+            Future<?> queuedWrite = pool.submit(() -> {
+                waitingWriter.saveSnapshot(snapshot(30));
+                return null;
+            });
+            try {
+                assertThrows(TimeoutException.class, () -> queuedWrite.get(150, TimeUnit.MILLISECONDS));
+            } finally {
+                child.getOutputStream().write(1);
+                child.getOutputStream().flush();
+            }
+            queuedWrite.get(10, TimeUnit.SECONDS);
+            assertTrue(child.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, child.exitValue());
+            assertEquals(3, new SnapshotStore(root).listSnapshots().size());
+        } finally {
+            child.destroyForcibly();
+            child.waitFor(10, TimeUnit.SECONDS);
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void terminatedReaderProcessReleasesSharedReadLock() throws Exception {
+        SnapshotStore store = new SnapshotStore(root);
+        store.saveSnapshot(snapshot(10));
+        store.saveSnapshot(snapshot(20));
+
+        SnapshotStore shortTimeoutWriter = new SnapshotStore(
+                root, new IndexStore(root.resolve("index.db")), new BlobMaintenance(root), 200L);
+        Process child = startReader("hold-lock");
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            try {
+                BufferedReader output = new BufferedReader(new InputStreamReader(child.getInputStream()));
+                assertEquals("READY", pool.submit(output::readLine).get(10, TimeUnit.SECONDS));
+                child.getOutputStream().write(1);
+                child.getOutputStream().flush();
+                assertEquals("LOCKED", pool.submit(output::readLine).get(10, TimeUnit.SECONDS));
+                assertThrows(RepositoryBusyException.class, shortTimeoutWriter::beginWrite);
+
+                child.destroyForcibly();
+                assertTrue(child.waitFor(10, TimeUnit.SECONDS));
+                pool.submit(() -> {
+                    store.saveSnapshot(snapshot(30));
+                    return null;
+                }).get(10, TimeUnit.SECONDS);
+                assertEquals(3, new SnapshotStore(root).listSnapshots().size());
+            } finally {
+                child.destroyForcibly();
+            }
+        }
+    }
+
+    @Test
+    void crossProcessConcurrentColdReadsAndWritesSucceedWithoutConflict() throws Exception {
+        SnapshotStore store = new SnapshotStore(root);
+        for (int i = 10; i <= 30; i += 10) {
+            SnapshotManifest m = snapshot(i);
+            String h = hexFor("xp-loop-" + i);
+            m.addExtraFile(new FileEntry("data/loop-" + i + ".dat", h, filePath(h), 128L + i, 256L + i,
+                    new SourceMetadata(List.of(new SourceMetadata.SourceFile(
+                            "data/loop-" + i + ".dat", 256L + i, 10_000L + i, "fk-" + i)))));
+            store.saveSnapshot(m);
+        }
+
+        Process child = startReader("read-loop", "80", "10", "20", "10000");
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            try {
+                BufferedReader output = new BufferedReader(new InputStreamReader(child.getInputStream()));
+                assertEquals("READY", pool.submit(output::readLine).get(10, TimeUnit.SECONDS));
+                child.getOutputStream().write(1);
+                child.getOutputStream().flush();
+
+                for (int i = 40; i < 65; i++) {
+                    SnapshotManifest m = snapshot(i);
+                    String h = hexFor("xp-dyn-" + i);
+                    m.addExtraFile(new FileEntry("data/dyn.dat", h, filePath(h), 64, 128,
+                            new SourceMetadata(List.of(new SourceMetadata.SourceFile(
+                                    "data/dyn.dat", 128, 20_000L + i, "fk-dyn")))));
+                    store.saveSnapshot(m);
+                    store.setPinned(10L, i % 2 == 0);
+                    if (i >= 42) {
+                        store.deleteSnapshot(i - 2L);
+                    }
+                }
+                assertTrue(child.waitFor(30, TimeUnit.SECONDS));
+                assertEquals(0, child.exitValue());
+            } finally {
+                child.destroyForcibly();
+                child.waitFor(10, TimeUnit.SECONDS);
+            }
+        }
+        assertDoesNotThrow(store::verifyIndex);
+    }
+
     private Process startWriter() throws Exception {
         String classpath = System.getProperty("foldbackup.testClasspath");
         return new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-cp", classpath, SnapshotWriterProcess.class.getName(), root.toString(), snapshot(1).getSnapshotId())
                 .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+    }
+
+    private Process startReader(String... readerArgs) throws Exception {
+        String classpath = System.getProperty("foldbackup.testClasspath");
+        List<String> cmd = new ArrayList<>();
+        cmd.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        cmd.add("-cp");
+        cmd.add(classpath);
+        cmd.add(SnapshotReaderProcess.class.getName());
+        cmd.add(readerArgs[0]);
+        cmd.add(root.toString());
+        for (int i = 1; i < readerArgs.length; i++) {
+            cmd.add(readerArgs[i]);
+        }
+        return new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.INHERIT).start();
     }
 }

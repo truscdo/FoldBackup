@@ -50,4 +50,164 @@ class BackupDirectoryLockTimeoutTest {
             // no-op
         }
     }
+
+    @Test
+    void multipleReadersCanHoldReadLockConcurrently() throws Exception {
+        BackupDirectoryLock lock = BackupDirectoryLock.forRoot(tempDir);
+        CountDownLatch readersAcquired = new CountDownLatch(2);
+        CountDownLatch releaseReaders = new CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var r1 = pool.submit(() -> {
+                lock.lockRead(1_000L);
+                try {
+                    readersAcquired.countDown();
+                    assertTrue(releaseReaders.await(5, TimeUnit.SECONDS));
+                } finally {
+                    lock.unlockRead();
+                }
+                return null;
+            });
+            var r2 = pool.submit(() -> {
+                lock.lockRead(1_000L);
+                try {
+                    readersAcquired.countDown();
+                    assertTrue(releaseReaders.await(5, TimeUnit.SECONDS));
+                } finally {
+                    lock.unlockRead();
+                }
+                return null;
+            });
+
+            assertTrue(readersAcquired.await(5, TimeUnit.SECONDS), "Both readers must acquire read lock concurrently");
+            // 读锁持有期间写锁必须超时失败
+            assertThrows(RepositoryBusyException.class, () -> lock.lock(this, 100L));
+            releaseReaders.countDown();
+            r1.get(5, TimeUnit.SECONDS);
+            r2.get(5, TimeUnit.SECONDS);
+        }
+
+        // 所有读锁释放后写锁可立即获取并释放
+        lock.lock(this, 1_000L);
+        lock.unlock();
+    }
+
+    @Test
+    void readLockAndWriteLockBlockEachOtherUntilTimeout() throws Exception {
+        BackupDirectoryLock lock = BackupDirectoryLock.forRoot(tempDir);
+        CountDownLatch writerAcquired = new CountDownLatch(1);
+        CountDownLatch releaseWriter = new CountDownLatch(1);
+        Thread writer = new Thread(() -> {
+            try {
+                lock.lock(this, 5_000L);
+                try {
+                    writerAcquired.countDown();
+                    assertTrue(releaseWriter.await(5, TimeUnit.SECONDS));
+                } finally {
+                    lock.unlock();
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }, "write-holder");
+        writer.start();
+        assertTrue(writerAcquired.await(5, TimeUnit.SECONDS));
+        try {
+            long start = System.nanoTime();
+            assertThrows(RepositoryBusyException.class, () -> lock.lockRead(200L));
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue(elapsedMillis >= 150L, "Reader must wait for timeout, waited " + elapsedMillis + "ms");
+        } finally {
+            releaseWriter.countDown();
+            writer.join(TimeUnit.SECONDS.toMillis(5));
+            assertFalse(writer.isAlive());
+        }
+
+        lock.lockRead(1_000L);
+        try {
+            long start = System.nanoTime();
+            assertThrows(RepositoryBusyException.class, () -> lock.lock(new Object(), 200L));
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue(elapsedMillis >= 150L, "Writer must wait for timeout, waited " + elapsedMillis + "ms");
+        } finally {
+            lock.unlockRead();
+        }
+
+        lock.lock(this, 1_000L);
+        lock.unlock();
+    }
+
+    @Test
+    void reentrantReadLockKeepsLockUntilOutermostUnlock() throws Exception {
+        BackupDirectoryLock lock = BackupDirectoryLock.forRoot(tempDir);
+        lock.lockRead(1_000L);
+        try {
+            lock.lockRead(1_000L);
+            try {
+                assertThrows(RepositoryBusyException.class, () -> lock.lock(this, 80L));
+            } finally {
+                lock.unlockRead();
+            }
+            // 内层释放后仍持有外层共享读锁，写锁必须继续等待超时
+            assertThrows(RepositoryBusyException.class, () -> lock.lock(this, 80L));
+        } finally {
+            lock.unlockRead();
+        }
+
+        lock.lock(this, 1_000L);
+        lock.unlock();
+    }
+
+    @Test
+    void zeroTimeoutReadAndWriteFailImmediatelyWhenContended() throws Exception {
+        BackupDirectoryLock lock = BackupDirectoryLock.forRoot(tempDir);
+        CountDownLatch writerAcquired = new CountDownLatch(1);
+        CountDownLatch releaseWriter = new CountDownLatch(1);
+        Thread writer = new Thread(() -> {
+            try {
+                lock.lock(this, 5_000L);
+                try {
+                    writerAcquired.countDown();
+                    assertTrue(releaseWriter.await(5, TimeUnit.SECONDS));
+                } finally {
+                    lock.unlock();
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }, "zero-timeout-write-holder");
+        writer.start();
+        assertTrue(writerAcquired.await(5, TimeUnit.SECONDS));
+        try {
+            assertThrows(RepositoryBusyException.class, () -> lock.lockRead(0L));
+        } finally {
+            releaseWriter.countDown();
+            writer.join(TimeUnit.SECONDS.toMillis(5));
+            assertFalse(writer.isAlive());
+        }
+
+        lock.lockRead(1_000L);
+        try {
+            assertThrows(RepositoryBusyException.class, () -> lock.lock(new Object(), 0L));
+        } finally {
+            lock.unlockRead();
+        }
+    }
+
+    @Test
+    void unlockReadFromNonHolderThreadDoesNotReleaseExistingReadLock() throws Exception {
+        BackupDirectoryLock lock = BackupDirectoryLock.forRoot(tempDir);
+        lock.lockRead(1_000L);
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            pool.submit(() -> {
+                assertThrows(IllegalMonitorStateException.class, lock::unlockRead);
+                assertThrows(RepositoryBusyException.class, () -> lock.lock(this, 80L));
+                return null;
+            }).get(5, TimeUnit.SECONDS);
+        } finally {
+            lock.unlockRead();
+        }
+
+        lock.lock(this, 1_000L);
+        lock.unlock();
+    }
 }

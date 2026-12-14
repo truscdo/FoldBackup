@@ -25,8 +25,8 @@ import java.util.regex.Pattern;
  * 基于单文件双压缩帧 {@code index.db}（v2）的快照仓库管理器。
  * <p>
  * 热数据（路径池、物理副本池、内容映射池、快照头与条目映射、最新快照源属性）冻结常驻内存，
- * 全程无锁并发读；历史快照源属性驻留磁盘冷帧，按需流式解压读取。
- * 写会话获取目录互斥锁并做缺失保护与头部三元组一致校验。
+ * 全程无锁并发读；历史快照源属性驻留磁盘冷帧，按需在共享读锁保护下流式解压读取。
+ * 写会话与全量校验获取目录排他写锁，并做缺失保护与头部三元组一致校验。
  */
 public class SnapshotStore {
 
@@ -575,14 +575,30 @@ public class SnapshotStore {
 
     /**
      * 按 Epoch 秒返回完整快照清单。
-     * 最新快照直接由热缓存构建；历史快照按需校验盘上头三元组并流式读取冷帧后立即释放临时内存。
+     * 最新快照与 v1 快照直接由热缓存构建；v2 历史快照在共享读锁保护下按需流式读取冷帧后立即释放临时内存。
      */
     public SnapshotManifest loadSnapshot(long epochSeconds) throws IOException {
         MetadataIndex current = metadataIndex;
         int idx = current.findSnapshotIndex(epochSeconds);
         if (idx < 0) return null;
         if (idx == 0) return current.materializeLatestSnapshot();
-        return indexStore.loadHistoricalSnapshot(current, epochSeconds);
+        if (current.isFromV1()) {
+            return current.materializeSnapshot(idx, current.v1ColdData().sourceMetadataBySnap()[idx]);
+        }
+
+        directoryLock.lockRead(lockTimeoutMillis);
+        try {
+            MetadataIndex latest = metadataIndex;
+            int latestIdx = latest.findSnapshotIndex(epochSeconds);
+            if (latestIdx < 0) return null;
+            if (latestIdx == 0) return latest.materializeLatestSnapshot();
+            if (latest.isFromV1()) {
+                return latest.materializeSnapshot(latestIdx, latest.v1ColdData().sourceMetadataBySnap()[latestIdx]);
+            }
+            return indexStore.loadHistoricalSnapshot(latest, epochSeconds);
+        } finally {
+            directoryLock.unlockRead();
+        }
     }
 
     /** 返回最新快照清单；仓库为空时返回 {@code null}（直读热缓存，零磁盘 I/O）。 */
