@@ -122,29 +122,30 @@ class BackupTuiTest {
     }
 
     @Test
-    void menuPlacesArchiveCreationUnderOnlineBackupsAndShowsNoDisabledEntries() throws Exception {
-        Path online = Files.createDirectory(root.resolve("online-menu"));
+    void menuPlacesArchiveCreationUnderSnapshotRepositoryAndShowsNoDisabledEntries() throws Exception {
+        Path snapshotRepo = Files.createDirectory(root.resolve("snapshot-menu"));
         Path archive = Files.createDirectory(root.resolve("archive-menu"));
         var output = new ByteArrayOutputStream();
         PrintStream previous = System.out;
         try {
             System.setOut(new PrintStream(output, true));
-            new BackupTui(online, archive, new ConsolePrompt(new StringReader("0\n"), System.out)).run();
+            new BackupTui(snapshotRepo, archive, new ConsolePrompt(new StringReader("0\n"), System.out)).run();
         } finally {
             System.setOut(previous);
         }
 
         String text = output.toString();
-        int onlineMenu = text.indexOf("Online backups");
-        int menuSeparator = text.indexOf("----------------------------------------", onlineMenu);
+        int snapshotMenu = text.indexOf("Snapshot repository");
+        int menuSeparator = text.indexOf("----------------------------------------", snapshotMenu);
         int pinSnapshot = text.indexOf("4. Pin / unpin snapshot");
         int createArchive = text.indexOf("5. Create archive");
-        int createSnapshot = text.indexOf("6. Create snapshot from world");
-        assertTrue(onlineMenu >= 0 && pinSnapshot > onlineMenu && pinSnapshot < createArchive
+        int createSnapshot = text.indexOf("6. Create snapshot from world save");
+        assertTrue(snapshotMenu >= 0 && pinSnapshot > snapshotMenu && pinSnapshot < createArchive
                 && createArchive < createSnapshot && createSnapshot < menuSeparator,
-                "pin, archive creation and snapshot creation belong to the online backups menu");
-        assertTrue(text.contains("8. Import into online backup"));
-        assertTrue(text.contains("9. Verify archives"));
+                "pin, archive creation and snapshot creation belong to the snapshot repository menu");
+        assertTrue(text.contains("Archive directory"));
+        assertTrue(text.contains("7. Export archive as world save"));
+        assertTrue(text.contains("8. Import all archives into snapshot repository"));
         assertFalse(text.contains("[disabled]"), "both roots are always configured");
     }
 

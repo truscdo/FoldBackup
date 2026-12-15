@@ -99,7 +99,7 @@ java -jar ../mods/foldbackup-<version>.jar snapshot create --world ../world \
 
 **Crear una instantánea con la TUI:**
 
-Ejecuta `java -jar ../mods/foldbackup-<version>.jar tui` (o el script de inicio) en el directorio del repositorio, selecciona **`6. Create snapshot from world`** y sigue las indicaciones:
+Ejecuta `java -jar ../mods/foldbackup-<version>.jar tui` (o el script de inicio) en el directorio del repositorio, selecciona **`6. Create snapshot from world save`** y sigue las indicaciones:
 
 1. **Directorio del mundo**: Introduce la ruta del directorio raíz de la partida guardada (pulsa Intro para volver al menú principal).
 2. **Reglas de exclusión adicionales**: La pantalla muestra primero las reglas de protección predeterminadas; si quieres añadir más, escribe varias reglas separadas por comas en una sola línea (admite `{a,b}`, por ejemplo `**/DistantHorizons.sqlite, cache/`). Pulsa Intro para no añadir ninguna o escribe `0` para volver; si alguna regla no es válida, se pedirá volver a introducirla en el momento.
@@ -256,7 +256,7 @@ java -jar ../mods/foldbackup-<version>.jar tui
 java -jar ../../mods/foldbackup-<version>.jar tui
 ```
 
-En el menú, selecciona "2. Export world files" y sigue las indicaciones para elegir una instantánea, exportar como directorio o ZIP y la ruta de salida. Pulsa Intro para aceptar la ruta por defecto (`world-export/<snapshot-id>`, o el mismo nombre con `.zip` para un ZIP).
+En el menú, selecciona "2. Export snapshot as world save" y sigue las indicaciones para elegir una instantánea, exportar como directorio o ZIP y la ruta de salida. Pulsa Intro para aceptar la ruta por defecto (`world-export/<snapshot-id>`, o el mismo nombre con `.zip` para un ZIP).
 
 > [!IMPORTANT]
 > **Detén primero el servidor** antes de exportar sobre el directorio de un mundo activo para restaurarlo.
@@ -271,7 +271,7 @@ Los archivos comprimidos (Archives) están pensados para almacenar y distribuir 
 
 Los archivos se crean a partir de instantáneas, por lo que necesitas tener una instantánea antes de crear un archivo. Puedes crearla dentro del juego o mediante la TUI o la CLI. En la TUI, selecciona "5. Create archive", elige una instantánea y el tipo de archivo; un archivo diferencial requiere elegir una instantánea anterior como base de comparación para guardar únicamente lo que haya cambiado.
 
-Un archivo puede restaurarse como un mundo de Minecraft ("7. Restore as world files" en la TUI) o importarse como una instantánea en un repositorio de instantáneas. Al restaurar como mundo, si ya existe una partida guardada en la ubicación de destino, también se actualizará sobre esa partida existente, y al elegir "delete extra" se eliminarán los archivos que no están en el archivo comprimido. Si distribuyes un mundo mediante archivos, puedes empaquetar juntos el mod y el script de inicio de la TUI (el contenido del script se muestra más arriba).
+Un archivo puede restaurarse como un mundo de Minecraft ("7. Export archive as world save" en la TUI) o importarse como una instantánea en un repositorio de instantáneas. Al restaurar como mundo, si ya existe una partida guardada en la ubicación de destino, también se actualizará sobre esa partida existente, y al elegir "delete extra" se eliminarán los archivos que no están en el archivo comprimido. Si distribuyes un mundo mediante archivos, puedes empaquetar juntos el mod y el script de inicio de la TUI (el contenido del script se muestra más arriba).
 
 El formato de archivo es independiente de la versión de Minecraft. Puedes usar la CLI o la TUI para comprimir mundos de versiones que el mod no admite.
 

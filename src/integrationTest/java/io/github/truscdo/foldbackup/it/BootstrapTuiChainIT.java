@@ -132,13 +132,13 @@ class BootstrapTuiChainIT {
                 assertNotEquals(0, runFatJar(jar, root.toString(), "extract").exitCode());
                 RunResult archive = runFatJar(jar, "tui", "--archive-root", root.toString(), "--lib", libDir.toString());
                 assertEquals(0, archive.exitCode(), archive.stderr());
-                assertTrue(archive.stdout().contains("Restore as world files"));
-                assertTrue(archive.stdout().contains("Online backup:"));
+                assertTrue(archive.stdout().contains("Export archive as world save"));
+                assertTrue(archive.stdout().contains("Snapshot repository:"));
                 assertFalse(archive.stdout().contains("Change archive root"));
                 RunResult combined = runFatJar(jar, "tui", "--snapshot-root", root.toString(),
                         "--archive-root", root.toString(), "--lib", libDir.toString());
                 assertEquals(0, combined.exitCode(), combined.stderr());
-                assertTrue(combined.stdout().contains("Archive storage"));
+                assertTrue(combined.stdout().contains("Archive directory"));
                 try (var entries = Files.list(root)) {
                         assertEquals(0, entries.count());
                 }

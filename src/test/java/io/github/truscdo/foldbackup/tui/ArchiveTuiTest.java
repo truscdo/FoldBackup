@@ -75,7 +75,7 @@ class ArchiveTuiTest {
     }
 
     @Test
-    void importUsesOnlineRootWhenBothRootsAreTheSame() throws Exception {
+    void importUsesSnapshotRootWhenBothRootsAreTheSame() throws Exception {
         String snapshotId = "S-20260914_120000";
         writeTar(snapshotId + "[full].tar", full(100, snapshotId));
 
@@ -83,7 +83,7 @@ class ArchiveTuiTest {
                 new PrintStream(new ByteArrayOutputStream(), true))).importArchives();
 
         var imported = new io.github.truscdo.foldbackup.core.store.SnapshotStore(archive).loadSnapshot(100);
-        assertTrue(imported != null, "archive-only import should rebuild the online index in archive-root");
+        assertTrue(imported != null, "archive-only import should rebuild the snapshot index in archive-root");
     }
 
     @Test
@@ -250,7 +250,7 @@ class ArchiveTuiTest {
             System.setOut(previous);
         }
         String exportText = exportOut.toString();
-        int afterPrompt = exportText.indexOf("World files directory");
+        int afterPrompt = exportText.indexOf("World save directory");
         assertTrue(exportText.indexOf("Page 2/2 (showing #3-#3 of 3):", afterPrompt) > afterPrompt,
                 "exportArchive must preserve page 2 when backing out of path prompt: " + exportText);
     }

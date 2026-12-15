@@ -31,12 +31,12 @@ import java.util.function.Consumer;
  * 提供编号菜单界面，用于列出和导出快照，无需记住 CLI 参数。
  * 可由用户按 README 提供的内容创建启动脚本，或直接运行 {@code tui} 子命令。
  * <p>
- * 两个根目录（快照仓库目录与归档目录）均由调用方显式指定且不允许为空，
+ * 快照仓库目录与归档目录均由调用方显式指定且不允许为空，
  * 仓库在选择操作后才初始化。
  */
 public class BackupTui {
 
-    private final Path backupRoot;
+    private final Path snapshotRoot;
     private final Path archiveRoot;
     private final ArchiveTui archiveOperations;
     private final ConsolePrompt prompt;
@@ -44,24 +44,24 @@ public class BackupTui {
 
     private record StoreContext(SnapshotStore snapshotManager, BlobStore blobStore, BackupExporter exporter) {}
 
-    public BackupTui(Path backupRoot, Path archiveRoot, ConsolePrompt prompt) {
-        this(backupRoot, archiveRoot, prompt, PagedConsoleList.DEFAULT_PAGE_SIZE);
+    public BackupTui(Path snapshotRoot, Path archiveRoot, ConsolePrompt prompt) {
+        this(snapshotRoot, archiveRoot, prompt, PagedConsoleList.DEFAULT_PAGE_SIZE);
     }
 
-    BackupTui(Path backupRoot, Path archiveRoot, ConsolePrompt prompt, int pageSize) {
+    BackupTui(Path snapshotRoot, Path archiveRoot, ConsolePrompt prompt, int pageSize) {
         if (pageSize < 1) {
             throw new IllegalArgumentException("pageSize must be >= 1: " + pageSize);
         }
-        this.backupRoot = Objects.requireNonNull(backupRoot, "backupRoot");
+        this.snapshotRoot = Objects.requireNonNull(snapshotRoot, "snapshotRoot");
         this.archiveRoot = Objects.requireNonNull(archiveRoot, "archiveRoot");
         this.prompt = Objects.requireNonNull(prompt, "prompt");
         this.pageSize = pageSize;
-        this.archiveOperations = new ArchiveTui(archiveRoot, backupRoot, prompt, pageSize);
+        this.archiveOperations = new ArchiveTui(archiveRoot, snapshotRoot, prompt, pageSize);
     }
 
     private StoreContext openStore() throws IOException {
-        var store = new SnapshotStore(backupRoot);
-        var blobs = new BlobStore(backupRoot, ArchiveDefaults.EXPORT_LEVEL);
+        var store = new SnapshotStore(snapshotRoot);
+        var blobs = new BlobStore(snapshotRoot, ArchiveDefaults.EXPORT_LEVEL);
         var backupExporter = new BackupExporter(store);
         return new StoreContext(store, blobs, backupExporter);
     }
@@ -70,7 +70,7 @@ public class BackupTui {
         try {
             task.accept(openStore());
         } catch (IOException e) {
-            System.err.println("Error loading backup store: " + e.getMessage());
+            System.err.println("Error loading snapshot repository: " + e.getMessage());
         }
     }
 
@@ -83,11 +83,11 @@ public class BackupTui {
      * TUI 入口——接收调用方指定的快照仓库目录与归档目录，两者都必须提供。
      * 由 {@code BackupCli} 在 {@code tui} 分发时调用。
      */
-    public static void launch(Path root, Path archiveRoot) {
+    public static void launch(Path snapshotRoot, Path archiveRoot) {
         LogUtil.setPlatform(LogUtil.Platform.TUI);
 
         var prompt = new ConsolePrompt(new java.io.InputStreamReader(System.in), System.out);
-        new BackupTui(root, archiveRoot, prompt).run();
+        new BackupTui(snapshotRoot, archiveRoot, prompt).run();
     }
 
     // ──────────────────────────────────────────────
@@ -141,24 +141,24 @@ public class BackupTui {
     }
 
     private void printRootStatus() {
-        System.out.println("  Online backup: " + backupRoot.toAbsolutePath().normalize());
-        System.out.println("  Archive root:  " + archiveRoot.toAbsolutePath().normalize());
+        System.out.println("  Snapshot repository: " + snapshotRoot.toAbsolutePath().normalize());
+        System.out.println("  Archive directory:   " + archiveRoot.toAbsolutePath().normalize());
     }
 
     private void printMenu() {
-        System.out.println("Online backups");
+        System.out.println("Snapshot repository");
         System.out.println("  1. List snapshots");
-        System.out.println("  2. Export world files");
+        System.out.println("  2. Export snapshot as world save");
         System.out.println("  3. Delete snapshot");
         System.out.println("  4. Pin / unpin snapshot");
         System.out.println("  5. Create archive");
-        System.out.println("  6. Create snapshot from world");
+        System.out.println("  6. Create snapshot from world save");
         System.out.println();
         System.out.println("----------------------------------------");
         System.out.println();
-        System.out.println("Archive storage");
-        System.out.println("  7. Restore as world files");
-        System.out.println("  8. Import into online backup");
+        System.out.println("Archive directory");
+        System.out.println("  7. Export archive as world save");
+        System.out.println("  8. Import all archives into snapshot repository");
         System.out.println("  9. Verify archives");
         System.out.println();
     }
@@ -169,7 +169,7 @@ public class BackupTui {
 
     private void createSnapshot() {
         while (true) {
-            String input = prompt.readLine("World directory (Enter = back): ");
+            String input = prompt.readLine("World save directory (Enter = back): ");
             if (input == null || input.isBlank()) return;
             String worldInput = input.trim();
 
@@ -183,18 +183,18 @@ public class BackupTui {
                 if (threads == ConsolePrompt.BACK) continue;
 
                 BackupFilter filter = BackupFilter.defaultsWith(excludes.patterns());
-                System.out.println("Snapshot root: " + backupRoot);
+                System.out.println("Snapshot repository: " + snapshotRoot);
                 if (!excludes.patterns().isEmpty()) {
                     System.out.println("Extra excludes: " + String.join(", ", excludes.patterns()));
                 }
-                System.out.println("The world must be closed before creating a snapshot.");
+                System.out.println("The world save must be closed before creating a snapshot.");
                 try {
                     SnapshotManifest snapshot;
                     try (var progress = new ProgressPrinter(System.out)) {
                         snapshot = SnapshotCreation.create(
-                                Path.of(worldInput), backupRoot, filter, threads, progress.onProgress());
+                                Path.of(worldInput), snapshotRoot, filter, threads, progress.onProgress());
                     }
-                    System.out.println(SnapshotCreation.summary(snapshot, backupRoot));
+                    System.out.println(SnapshotCreation.summary(snapshot, snapshotRoot));
                 } catch (IOException | RuntimeException e) {
                     System.err.println("Error creating snapshot: " + e.getMessage());
                 }

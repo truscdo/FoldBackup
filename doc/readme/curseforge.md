@@ -104,10 +104,10 @@ java -jar ../mods/foldbackup-‹version›.jar snapshot create --world ../world 
 
 <p><strong>Create a snapshot with the TUI:</strong></p>
 
-<p>Run <code>java -jar ../mods/foldbackup-‹version›.jar tui</code> (or the launcher script) in the repository directory, select <strong><code>6. Create snapshot from world</code></strong>, and follow the prompts:</p>
+<p>Run <code>java -jar ../mods/foldbackup-‹version›.jar tui</code> (or the launcher script) in the repository directory, select <strong><code>6. Create snapshot from world save</code></strong>, and follow the prompts:</p>
 
 <ol>
-  <li><strong>World directory</strong>: Enter the path to the world save root directory (press Enter to return to the main menu).</li>
+  <li><strong>World save directory</strong>: Enter the path to the world save root directory (press Enter to return to the main menu).</li>
   <li><strong>Extra exclude rules</strong>: The screen lists the default protection rules first; to append more, enter multiple comma-separated patterns on a single line (<code>{a,b}</code> is supported, e.g., <code>**/DistantHorizons.sqlite, cache/</code>). Press Enter to add none, or enter <code>0</code> to go back; invalid rules prompt you to re-enter in place.</li>
   <li><strong>Thread count</strong>: Enter a positive integer, press Enter to choose automatically, or enter <code>0</code> to go back.</li>
 </ol>
@@ -260,7 +260,7 @@ java -jar ../mods/foldbackup-&lt;version&gt;.jar tui
 # Singleplayer: foldbackups/&lt;world-folder-name&gt;
 java -jar ../../mods/foldbackup-&lt;version&gt;.jar tui</pre>
 
-In the menu, select "2. Export world files" and follow the prompts to choose a snapshot, a directory or a ZIP, and the output path. Press Enter to accept the default path (`world-export/<snapshot-id>`, or the same name with `.zip` for a ZIP).
+In the menu, select "2. Export snapshot as world save" and follow the prompts to choose a snapshot, a directory or a ZIP, and the output path. Press Enter to accept the default path (`world-export/<snapshot-id>`, or the same name with `.zip` for a ZIP).
 
 <blockquote style="border: 0 solid #a371f7; border-width: 0 0 0 4px; border-color: #a371f7; padding-left: 12px;">
   <p><strong style="color: #a371f7;">Important — Stop the server first</strong> before exporting into an active world directory to restore it.</p>
@@ -276,7 +276,7 @@ Archives are intended for storing and distributing worlds, with high compression
 
 Archives are created from snapshots, so you need a snapshot before creating an archive. You can create one in game or through the TUI or CLI. In the TUI, select "5. Create archive", choose a snapshot and the archive type. A differential archive requires choosing an earlier snapshot to compare against, so it stores only what changed.
 
-An archive can be restored as a Minecraft world ("7. Restore as world files" in the TUI) or imported as a snapshot into a snapshot repository. When restoring as a world, if a game save already exists at the target location, FoldBackup likewise updates it in place, and choosing "delete extra" removes files that are not in the archive. If you distribute a world using archives, you can package the mod and the TUI launcher script together (the script content is shown above).
+An archive can be restored as a Minecraft world ("7. Export archive as world save" in the TUI) or imported as a snapshot into a snapshot repository. When restoring as a world, if a game save already exists at the target location, FoldBackup likewise updates it in place, and choosing "delete extra" removes files that are not in the archive. If you distribute a world using archives, you can package the mod and the TUI launcher script together (the script content is shown above).
 
 The archive format is independent of the Minecraft version. You can use the CLI or TUI to compress worlds from versions that the mod does not support.
 

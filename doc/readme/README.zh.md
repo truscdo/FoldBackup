@@ -99,7 +99,7 @@ java -jar ../mods/foldbackup-<版本>.jar snapshot create --world ../world \
 
 **使用 TUI 创建快照：**
 
-在快照仓库目录运行 `java -jar ../mods/foldbackup-<版本>.jar tui`（或启动脚本），选择菜单 **`6. Create snapshot from world`**，按提示依次输入：
+在快照仓库目录运行 `java -jar ../mods/foldbackup-<版本>.jar tui`（或启动脚本），选择菜单 **`6. Create snapshot from world save`**，按提示依次输入：
 
 1. **游戏存档目录**：输入游戏存档目录路径（直接回车返回主菜单）。
 2. **额外排除规则**：界面会先列出默认保护规则；如需追加，可在单行以逗号分隔输入多条规则（兼容 `{a,b}`，例如 `**/DistantHorizons.sqlite, cache/`），直接回车表示不追加，`0` 返回上一步，规则非法时会原地提示重输。
@@ -258,7 +258,7 @@ java -jar ../mods/foldbackup-<版本>.jar tui
 java -jar ../../mods/foldbackup-<版本>.jar tui
 ```
 
-在菜单中选择“2. Export world files”（导出快照为游戏存档），按提示选择快照、导出为游戏存档目录还是 ZIP，再输入输出路径。路径可以直接回车使用默认值（`world-export/<快照ID>`，ZIP 为同名 `.zip`）。
+在菜单中选择“2. Export snapshot as world save”（导出快照为游戏存档），按提示选择快照、导出为游戏存档目录还是 ZIP，再输入输出路径。路径可以直接回车使用默认值（`world-export/<快照ID>`，ZIP 为同名 `.zip`）。
 
 > [!IMPORTANT]
 > 导出到正在使用的游戏存档目录进行回档前，**请先停止服务器**。
@@ -273,7 +273,7 @@ CLI 也可以完成同样的导出快照为游戏存档：`snapshot export <快�
 
 创建归档前需要有对应的快照，可以在游戏内备份，也可以用TUI或CLI创建。在TUI主菜单选择“5. Create archive”（创建归档），选择快照和归档类型即可；差分归档需要选择一个更早的快照作为对比基准，只保存变化的部分。
 
-归档可以回档为游戏存档（TUI 主菜单为“7. Restore as world files”）或者导入归档到快照仓库（TUI 主菜单为“8. Import into online backup”）。回档为游戏存档时如果目标位置已有游戏存档，同样会以该游戏存档为基础进行更新，选择“delete extra”会删除归档中不存在的文件。将归档作为游戏存档分发方案时，可以将mod与tui启动脚本一起打包（脚本内容见上方说明）。
+归档可以回档为游戏存档（TUI 主菜单为“7. Export archive as world save”）或者导入归档到快照仓库（TUI 主菜单为“8. Import all archives into snapshot repository”）。回档为游戏存档时如果目标位置已有游戏存档，同样会以该游戏存档为基础进行更新，选择“delete extra”会删除归档中不存在的文件。将归档作为游戏存档分发方案时，可以将mod与tui启动脚本一起打包（脚本内容见上方说明）。
 
 归档格式与游戏版本无关，对于mod不支持的版本，也可以使用CLI或者TUI进行压缩。
 
@@ -401,7 +401,7 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 5  S-20260901_100000        2026-09-01 10:00:00      120     80  180.0M   50.0M    50.0M
 ```
 
-- **交互与分页**：Mod 每页 10 条，玩家在聊天栏中悬停快照行可查看时间、区域数与额外文件数，点击可直接运行 `/foldbackup info <快照ID>`，多页时底部显示可点击翻页栏；TUI 每页 15 条，超过 1 页时底部提示翻页按键（导出为游戏存档、删除、快照保护、创建归档等选择界面使用 `# / ID / Date / Size / Unique` 精简表）。
+- **交互与分页**：Mod 每页 10 条，玩家在聊天栏中悬停快照行可查看时间、region文件数与额外文件数，点击可直接运行 `/foldbackup info <快照ID>`，多页时底部显示可点击翻页栏；TUI 每页 15 条，超过 1 页时底部提示翻页按键（导出为游戏存档、删除、快照保护、创建归档等选择界面使用 `# / ID / Date / Size / Unique` 精简表）。
 - **批量删除预估**：需要删除任意组合的快照时，可用 `/foldbackup delete --dry-run`、CLI `snapshot delete --dry-run` 或 TUI 删除确认界面查看精确释放量。
 
 </details>

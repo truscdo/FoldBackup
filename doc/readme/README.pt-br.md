@@ -99,7 +99,7 @@ java -jar ../mods/foldbackup-<version>.jar snapshot create --world ../world \
 
 **Criar um snapshot com a TUI:**
 
-Execute `java -jar ../mods/foldbackup-<version>.jar tui` (ou o script de inicialização) no diretório do repositório, selecione **`6. Create snapshot from world`** e siga as instruções:
+Execute `java -jar ../mods/foldbackup-<version>.jar tui` (ou o script de inicialização) no diretório do repositório, selecione **`6. Create snapshot from world save`** e siga as instruções:
 
 1. **Diretório do mundo**: Informe o caminho do diretório raiz do salvamento (pressione Enter para voltar ao menu principal).
 2. **Regras de exclusão extras**: A tela lista primeiro as regras de proteção padrão; se quiser adicionar mais, digite várias regras separadas por vírgula em uma única linha (compatível com `{a,b}`, por exemplo `**/DistantHorizons.sqlite, cache/`). Pressione Enter para não adicionar nenhuma ou `0` para voltar; regras inválidas solicitarão nova entrada no mesmo local.
@@ -256,7 +256,7 @@ java -jar ../mods/foldbackup-<version>.jar tui
 java -jar ../../mods/foldbackup-<version>.jar tui
 ```
 
-No menu, selecione "2. Export world files" e siga as instruções para escolher um snapshot, exportar como diretório ou ZIP e definir o caminho de saída. Pressione Enter para aceitar o caminho padrão (`world-export/<snapshot-id>`, ou o mesmo nome com `.zip` para um arquivo ZIP).
+No menu, selecione "2. Export snapshot as world save" e siga as instruções para escolher um snapshot, exportar como diretório ou ZIP e definir o caminho de saída. Pressione Enter para aceitar o caminho padrão (`world-export/<snapshot-id>`, ou o mesmo nome com `.zip` para um arquivo ZIP).
 
 > [!IMPORTANT]
 > **Pare o servidor primeiro** antes de exportar para o diretório de um mundo ativo para restaurá-lo.
@@ -271,7 +271,7 @@ Os arquivos compactados (Archives) são voltados para o armazenamento e a distri
 
 Os arquivos são criados a partir de snapshots, portanto você precisa de um snapshot antes de criar um arquivo. Você pode criar um dentro do jogo ou pela TUI ou CLI. Na TUI, selecione "5. Create archive", escolha um snapshot e o tipo de arquivo; um arquivo diferencial exige escolher um snapshot anterior como base de comparação, salvando apenas o que mudou.
 
-Um arquivo pode ser restaurado como um mundo de Minecraft ("7. Restore as world files" na TUI) ou importado como um snapshot para um repositório de snapshots. Ao restaurar como mundo, se já existir um salvamento no local de destino, a atualização também será feita com base nesse salvamento, e escolher "delete extra" remove arquivos que não estão no arquivo compactado. Se você distribuir um mundo usando arquivos, poderá empacotar o mod e o script de inicialização da TUI juntos (o conteúdo do script é mostrado acima).
+Um arquivo pode ser restaurado como um mundo de Minecraft ("7. Export archive as world save" na TUI) ou importado como um snapshot para um repositório de snapshots. Ao restaurar como mundo, se já existir um salvamento no local de destino, a atualização também será feita com base nesse salvamento, e escolher "delete extra" remove arquivos que não estão no arquivo compactado. Se você distribuir um mundo usando arquivos, poderá empacotar o mod e o script de inicialização da TUI juntos (o conteúdo do script é mostrado acima).
 
 O formato de arquivo é independente da versão do Minecraft. Você pode usar a CLI ou a TUI para compactar mundos de versões às quais o mod não oferece suporte.
 

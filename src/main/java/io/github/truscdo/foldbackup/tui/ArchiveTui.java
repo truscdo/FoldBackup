@@ -20,20 +20,20 @@ import java.util.Objects;
 public class ArchiveTui {
 
     private final Path archiveRoot;
-    private final Path onlineRoot;
+    private final Path snapshotRoot;
     private final ConsolePrompt prompt;
     private final int pageSize;
 
-    public ArchiveTui(Path archiveRoot, Path onlineRoot, ConsolePrompt prompt) {
-        this(archiveRoot, onlineRoot, prompt, PagedConsoleList.DEFAULT_PAGE_SIZE);
+    public ArchiveTui(Path archiveRoot, Path snapshotRoot, ConsolePrompt prompt) {
+        this(archiveRoot, snapshotRoot, prompt, PagedConsoleList.DEFAULT_PAGE_SIZE);
     }
 
-    ArchiveTui(Path archiveRoot, Path onlineRoot, ConsolePrompt prompt, int pageSize) {
+    ArchiveTui(Path archiveRoot, Path snapshotRoot, ConsolePrompt prompt, int pageSize) {
         if (pageSize < 1) {
             throw new IllegalArgumentException("pageSize must be >= 1: " + pageSize);
         }
         this.archiveRoot = Objects.requireNonNull(archiveRoot, "archiveRoot");
-        this.onlineRoot = Objects.requireNonNull(onlineRoot, "onlineRoot");
+        this.snapshotRoot = Objects.requireNonNull(snapshotRoot, "snapshotRoot");
         this.prompt = Objects.requireNonNull(prompt, "prompt");
         this.pageSize = pageSize;
     }
@@ -49,7 +49,7 @@ public class ArchiveTui {
 
             String targetId = selected.target().meta().sourceSnapshotId;
             Path defaultOutput = ArchiveDefaults.worldExport(targetId);
-            var flow = RestoreInteraction.runFromPathPrompt(prompt, "World files directory", defaultOutput,
+            var flow = RestoreInteraction.runFromPathPrompt(prompt, "World save directory", defaultOutput,
                     () -> ArchiveRestoreSource.openResolved(selected.fullTar(), selected.diffTar()),
                     ArchiveDefaults.RESTORE_LEVEL, "Restoring...", "Restore cancelled.", "Restore failed: ");
             if (flow != RestoreInteraction.Flow.BACK_TO_PATH) {
@@ -77,11 +77,11 @@ public class ArchiveTui {
     }
 
     void importArchives() {
-        Path targetRoot = onlineRoot;
+        Path targetRoot = snapshotRoot;
 
         while (true) {
             System.out.println();
-            System.out.println("Import archives into the online backup root.");
+            System.out.println("Import all archives into the snapshot repository.");
             System.out.println("  Source: " + archiveRoot.toAbsolutePath().normalize());
             System.out.println("  Target: " + targetRoot.toAbsolutePath().normalize());
             System.out.println();
