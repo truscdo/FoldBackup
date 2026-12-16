@@ -2,9 +2,9 @@
 
 [English](../../README.md) | [简体中文](README.zh.md) | Español | [Português (Brasil)](README.pt-br.md) | [Русский](README.ru.md)
 
-FoldBackup es una herramienta de copias de seguridad de mundos para servidores o clientes de Minecraft con NeoForge. Admite copias de seguridad por instantáneas automáticas y manuales, compresión en archivos de respaldo, vistas previas de chunks históricos y restauración de chunks.
+FoldBackup es una herramienta de copias de seguridad de mundos para servidores o clientes de Minecraft con NeoForge. Admite `copias de seguridad por instantáneas`, `restauración completa`, `compresión en archivos de respaldo`, `vistas previas de chunks históricos` y `restauración de chunks`.
 
-Las instantáneas utilizan un esquema de deduplicación de contenido similar a Git, ampliado con deduplicación adaptada a las características de las partidas guardadas de Minecraft: cada copia de seguridad registra únicamente los archivos nuevos y modificados, y los archivos de región se comprimen en formato LRH. En un servidor de supervivencia de Minecraft 1.21.1 con NeoForge y más de 80 mods, un archivo comprimido creado con el nivel de compresión 19 puede ocupar tan solo un tercio del tamaño original del mundo.
+Las `instantáneas` utilizan un esquema de deduplicación de contenido similar a Git, optimizado para las características de las partidas guardadas de Minecraft: cada copia de seguridad registra únicamente los archivos nuevos o modificados, excluyendo las partes cuya representación binaria cambia cuando el juego las reescribe sin alterar el contenido; los archivos de región se comprimen en formato LRH y los archivos que no son de región se comprimen con Zstd. En un servidor de supervivencia de Minecraft 1.21.1 con NeoForge y más de 80 mods, usar los parámetros predeterminados ahorra en promedio la mitad del espacio de almacenamiento de instantáneas.
 
 El mismo archivo JAR puede instalarse como un mod de NeoForge o ejecutarse como una herramienta independiente. Ofrece una interfaz de línea de comandos (CLI) y un menú interactivo (TUI) para poder usar sus funciones mientras el juego está cerrado.
 
@@ -25,6 +25,7 @@ El mismo archivo JAR puede instalarse como un mod de NeoForge o ejecutarse como 
 
 - **Copias de seguridad en línea**: Programa copias de seguridad basadas en el tiempo con jugadores conectados, inícialas manualmente o realiza copias opcionales al iniciar o detener el juego.
 - **Copias de seguridad sin conexión**: Crea copias de seguridad de mundos con la TUI o la CLI sin iniciar el juego.
+- **Compresión de instantáneas**: Los archivos de región se comprimen en formato LRH y los archivos que no son de región se comprimen con Zstd.
 - **Deduplicación de contenido**: El contenido sin cambios no ocupa espacio adicional en una nueva instantánea, y maneja los fallos de coincidencia provocados por la reordenación de sectores de chunks en Minecraft, la migración de chunks entre `.mca` y `.mcc`, los cambios en las marcas de tiempo de la cabecera de chunks de `.mca` y casos similares.
 - **Gestión de instantáneas**: Consulta el resumen de espacio del repositorio y el espacio único, compartido y recuperable acumulado de cada instantánea, y estima el espacio liberado antes de eliminar instantáneas.
 - **Limpieza automática**: Admite limpieza automática configurable (reducción activa `POWER` / `GFS` junto con límites de antigüedad, tamaño ocupado y espacio libre), y permite activar la protección de instantáneas (`PIN`) en instantáneas importantes para eximirlas de la limpieza automática.
@@ -35,8 +36,8 @@ El mismo archivo JAR puede instalarse como un mod de NeoForge o ejecutarse como 
 > [!NOTE]
 > **Diferencia entre instantáneas (Snapshots) y archivos (Archives)**:
 >
-> - **Instantáneas**: Copias de seguridad frecuentes (automáticas o manuales) almacenadas con deduplicación incremental en un repositorio local, utilizadas para restauraciones rápidas, exportación de mundos y recuperación de chunks individuales.
-> - **Archivos**: Archivos independientes optimizados para una alta tasa de compresión (admiten archivos completos y diferenciales), adecuados para copias en frío externas, sincronización entre equipos o distribución de mundos.
+> - **Instantáneas**: Copias de seguridad frecuentes (automáticas o manuales) almacenadas con deduplicación incremental en un repositorio local, utilizadas para restauraciones rápidas, exportación de mundos y recuperación de chunks individuales; con el nivel de compresión predeterminado 6 y sin tener en cuenta la deduplicación de contenido, el tamaño total de una instantánea completa es aproximadamente del 40%–50% de la partida guardada original.
+> - **Archivos**: Archivos independientes optimizados para una alta tasa de compresión, compatibles con archivos completos y diferenciales; un archivo diferencial toma como base un archivo completo y guarda únicamente las partes modificadas, logrando una tasa de compresión ligeramente superior a la de un archivo completo; adecuados para copias en frío externas, sincronización entre equipos o distribución de mundos; con el nivel de compresión predeterminado 19, el tamaño de un archivo completo es aproximadamente del 30%–40% de la partida guardada original.
 
 ### LRH y Linear
 

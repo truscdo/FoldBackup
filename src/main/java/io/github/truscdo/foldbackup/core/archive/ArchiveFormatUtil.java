@@ -14,7 +14,8 @@ import java.util.List;
  * 供 CLI、TUI 与校验/导入流程复用：
  * <ul>
  * <li>{@link #readSnapshot} — 读取 tar 内 {@code snapshot.bin}</li>
- * <li>{@link #expectedFullName} / {@link #baselineArchiveErrorMessage} — 归档基准与冲突消息</li>
+ * <li>{@link #expectedFullName} / {@link #baselineArchiveErrorMessage} —
+ * 归档基准与冲突消息</li>
  * </ul>
  */
 public final class ArchiveFormatUtil {
@@ -75,7 +76,7 @@ public final class ArchiveFormatUtil {
         return ArchiveCreator.fullTarName(SnapshotStore.generateSnapshotId(baseEpoch));
     }
 
-    /** 构造差分归档缺失或同 Epoch 基准冲突时的统一提示信息。 */
+    /** 构造差异归档缺失或同 Epoch 基准冲突时的统一提示信息。 */
     public static String baselineArchiveErrorMessage(long baseEpoch, IOException cause) {
         String expected = expectedFullName(baseEpoch);
         if (isConflictingFullError(cause)) {

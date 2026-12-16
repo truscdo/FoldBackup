@@ -6,10 +6,12 @@ import io.github.truscdo.foldbackup.core.format.ZstdDecompressionMemory;
 /**
  * 全仓线程/内存配额的唯一来源。
  *
- * <p>各调用点只提供输入（预算、预留、每 worker 内存、处理器数、请求线程数），
+ * <p>
+ * 各调用点只提供输入（预算、预留、每 worker 内存、处理器数、请求线程数），
  * {@link #regionQuota} 是唯一做除法与 min 链的地方；调用点拿到 {@link RegionQuota} 后原样使用，
  * 不再自行收窄。两类预算口径也集中在此：离线 = {@code ArchiveDefaults.exportMemoryBudget()}，
- * 在线 = {@link #memoryBudgetBytes}。</p>
+ * 在线 = {@link #memoryBudgetBytes}。
+ * </p>
  */
 public final class BackupResourceBudget {
 
@@ -31,7 +33,8 @@ public final class BackupResourceBudget {
      * @param workers        并发 worker 数（由内存、处理器数、工作单元数共同封顶）
      * @param inFlightWindow 在途任务窗口（背压用，= min(count, 2 × workers)）；不是内存量
      */
-    public record RegionQuota(int workers, int inFlightWindow) {}
+    public record RegionQuota(int workers, int inFlightWindow) {
+    }
 
     /**
      * 保守的按级别分档值，含 native 压缩状态；与输入规模无关。
@@ -47,11 +50,13 @@ public final class BackupResourceBudget {
     /**
      * 单个 zstd 单线程流式压缩任务允许的内存（字节）：官方逐级推导值 ×1.3。
      *
-     * <p>与 {@link #streamingTaskBytes(int)} 的分工：本方法是 zstd 压缩上下文自身的内存，只对
+     * <p>
+     * 与 {@link #streamingTaskBytes(int)} 的分工：本方法是 zstd 压缩上下文自身的内存，只对
      * 「单线程 + 流式 + 未显式设置压缩参数」成立（见 {@link ZstdCompressionMemory}），因此只服务
      * {@code LrhFormat.compress/write} 与 {@code ZstdStream.write} 这些单线程压缩点。
-     * ZSTDMT（差分归档，{@code nbWorkers >= 1}）不适用官方公式，继续用
-     * {@link #streamingTaskBytes(int)}。</p>
+     * ZSTDMT（差异归档，{@code nbWorkers >= 1}）不适用官方公式，继续用
+     * {@link #streamingTaskBytes(int)}。
+     * </p>
      *
      * @param level zstd 压缩级别；{@code <= 0} 按级别 3 计，&gt;22 按 22 计
      */
@@ -73,7 +78,8 @@ public final class BackupResourceBudget {
      * 「读取 LRH 帧并重压缩」路径每 worker 的内存（字节）：源解码上下文 + 目标压缩上下文。
      * <p>
      * 这类 worker 在解码源帧的同时持有压缩上下文（合并导入、归档重压缩），
-     * 只算压缩侧会低估。</p>
+     * 只算压缩侧会低估。
+     * </p>
      *
      * @param compressLevel    目标 LRH 的压缩级别
      * @param sourceFrameLevel 被解码帧写入时的级别
@@ -97,12 +103,12 @@ public final class BackupResourceBudget {
     /**
      * 区域批处理的配额。自动档（{@code requestedThreads <= 0}）取全部处理器，离线路径使用。
      *
-     * @param count             并行工作单元数（超出的部分无意义）
-     * @param budgetBytes       本次运行的预算（字节）
-     * @param reserveBytes      该流水线自身持有的非压缩内存（块池、reader 预留等）
-     * @param perWorkerBytes    每个 worker 的压缩/解码上下文内存
+     * @param count               并行工作单元数（超出的部分无意义）
+     * @param budgetBytes         本次运行的预算（字节）
+     * @param reserveBytes        该流水线自身持有的非压缩内存（块池、reader 预留等）
+     * @param perWorkerBytes      每个 worker 的压缩/解码上下文内存
      * @param availableProcessors JVM 可见处理器数
-     * @param requestedThreads  期望线程数；{@code <= 0} 表示自动
+     * @param requestedThreads    期望线程数；{@code <= 0} 表示自动
      */
     public static RegionQuota regionQuota(int count, long budgetBytes, long reserveBytes, long perWorkerBytes,
             int availableProcessors, int requestedThreads) {
@@ -139,7 +145,8 @@ public final class BackupResourceBudget {
      * 由显式 worker 数构造配额，在途窗口与 {@link #regionQuota} 同一算式。
      * <p>
      * 供已自行定好 worker 数、但仍需要同一个窗口的调用点（批处理入口）使用，
-     * 使「worker 数」与「窗口」不会在两处各自推导。</p>
+     * 使「worker 数」与「窗口」不会在两处各自推导。
+     * </p>
      *
      * @param workers 并发 worker 数（至少 1）
      * @param count   并行工作单元数（窗口的上界）
@@ -149,7 +156,9 @@ public final class BackupResourceBudget {
         return new RegionQuota(selected, inFlightWindow(selected, count));
     }
 
-    /** 全仓唯一的配额算式：{@code workers = max(1, min(count, cpus, limit, usable / perWorker))}。 */
+    /**
+     * 全仓唯一的配额算式：{@code workers = max(1, min(count, cpus, limit, usable / perWorker))}。
+     */
     private static RegionQuota quota(int count, long budgetBytes, long reserveBytes, long perWorkerBytes,
             int cpus, int autoThreads, int requestedThreads) {
         int items = Math.max(0, count);

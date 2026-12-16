@@ -11,10 +11,10 @@
 └─ 独立工具：CLI / TUI 共用归档核心
    ├─ 完整归档 LRH 导出与重压缩
    ├─ 归档回档为游戏存档与导入归档到快照库
-   └─ LRHD 差分归档生成
+   └─ LRHD 差异归档生成
 ```
 
-Mod 在线备份只写入 LRH blob，不生成 LRHD 差分归档。LRHD 差分归档导出属于独立归档流程。
+Mod 在线备份只写入 LRH blob，不生成 LRHD 差异归档。LRHD 差异归档导出属于独立归档流程。
 
 ## 二、Mod 在线备份：LRH
 
@@ -70,7 +70,7 @@ CLI 与 TUI 调用同一组归档核心服务。
 ```text
 打开归档并建立恢复计划
 ├─ TarIndex 顺序扫描 TAR 头部，记录条目位置和长度
-├─ 校验 snapshot.bin、归档路径及差分归档基准
+├─ 校验 snapshot.bin、归档路径及差异归档基准
 └─ 建立 Region 与非region文件清单
 
 LRH
@@ -102,9 +102,9 @@ LRHD
 - **回档为游戏存档：**只为需要写入的 Region 建立任务，每个 Region 独立运行。`McaStreamWriter` 逐区块生成标准 MCA，超过 MCA 扇区限制的区块写为 MCC。MCA/MCC 直接写入目标目录下的同目录临时文件，内容哈希校验通过后原子改名落地。已落地的条目不回滚；失败时丢弃当前条目的临时文件。归档整体的完整性校验属于 `archive verify`；回档只校验它实际消费到的帧与区块，不因未写入的区域单独读取归档。
 - **导入完整归档到快照库：**完整归档的 Region 按 `contentHash` 共享 LRH 对象。非region文件按内容哈希（`sourceHash`）共享压缩对象。清单中的源文件属性随快照保存；所有对象完成后才提交快照清单。
 - **带 LRHD 时：**每个 LRHD reader 按索引顺序消费单个连续 Zstd 帧，将当前 Region 的替换区块暂存到系统临时目录下的独立文件，再交给 Region worker 与基准 LRH 并行合并。reader 与 Region worker 共用有界在途窗口和磁盘 I/O 预算；暂存文件只保留待处理或正在处理的替换区块，不缓存完整 Region。替换区块在消费时逐块校验哈希，失败立即终止。回档为游戏存档只打开存在待写入区域的帧，帧一旦打开就消费到帧尾以完成该帧的校验，未用到的帧不打开；导入归档到快照库仍完整消费并验证所有差分帧。
-- **导入差分归档到快照库：**差分清单描述目标快照的全部 Region 和非region文件路径。基准中已有的 `contentHash` 直接复用；缺失的目标 Region 才通过基准 LRH 与 LRHD 合并并编码为 LRH，结果哈希必须与目标清单一致。非region文件按路径覆盖或删除，缺失的内容对象从差分归档导入。LRHD reader 仍完整消费并验证所有差分帧，之后才提交目标快照清单。
+- **导入差异归档到快照库：**差分清单描述目标快照的全部 Region 和非region文件路径。基准中已有的 `contentHash` 直接复用；缺失的目标 Region 才通过基准 LRH 与 LRHD 合并并编码为 LRH，结果哈希必须与目标清单一致。非region文件按路径覆盖或删除，缺失的内容对象从差异归档导入。LRHD reader 仍完整消费并验证所有差分帧，之后才提交目标快照清单。
 
-## 四、LRHD 差分归档生成
+## 四、LRHD 差异归档生成
 
 ```text
 Region 比较与解码任务
@@ -164,20 +164,20 @@ regionQuota(count, budget, reserve, perWorker, cpus, requested)
 │  ├─ reserve = 0
 │  ├─ perWorker = 单线程压缩上下文（配置的压缩级别）
 │  └─ requested = 配置的线程数
-├─ 归档回档与差分归档校验（LRH / LRHD）
+├─ 归档回档与差异归档校验（LRH / LRHD）
 │  ├─ count = 选中的 Region 数
 │  ├─ budget = 导出内存预算
-│  ├─ reserve = 有差分归档: reader 数 × 144 MiB
-│  │  └─ 无差分归档: 0
+│  ├─ reserve = 有差异归档: reader 数 × 144 MiB
+│  │  └─ 无差异归档: 0
 │  ├─ perWorker = 解码上下文（源帧级别）
 │  └─ requested = 线程数 − reader 数
 ├─ 导入归档到快照库
-│  ├─ 合并分支（差分归档）: 与回档共用 reader 预留与 requested 扣减
+│  ├─ 合并分支（差异归档）: 与回档共用 reader 预留与 requested 扣减
 │  │  └─ perWorker = 合并重压缩上下文（源帧级别，输出级别 = 恢复级别）
 │  └─ 非合并分支（完整归档）
 │     ├─ reserve = 0
 │     └─ perWorker = 解码上下文（源帧级别）
-└─ LRHD 差分归档生成
+└─ LRHD 差异归档生成
    ├─ count 不设上限
    ├─ reserve = 2 × 变化区块缓冲
    └─ perWorker = ZSTDMT 上下文（压缩级别）

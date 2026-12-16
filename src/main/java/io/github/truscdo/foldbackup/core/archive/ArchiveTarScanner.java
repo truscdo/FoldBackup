@@ -58,7 +58,7 @@ public final class ArchiveTarScanner {
     }
 
     /**
-     * 解析单个归档及其基准；若提供 {@code tarSupplier}，仅在定位差分归档基准时按需获取目录扫描结果。
+     * 解析单个归档及其基准；若提供 {@code tarSupplier}，仅在定位差异归档基准时按需获取目录扫描结果。
      */
     static ResolvedArchive resolveArchive(Path archiveRoot, Path archiveFile,
             Supplier<List<ArchiveTarInfo>> tarSupplier) throws IOException {
@@ -149,8 +149,10 @@ public final class ArchiveTarScanner {
     /**
      * Find the full archive whose metadata has the requested epoch.
      * <p>
-     * When multiple full archives share the same epoch: identical {@code snapshot.bin}
-     * contents keep the first by ascending filename with a warning; conflicting contents
+     * When multiple full archives share the same epoch: identical
+     * {@code snapshot.bin}
+     * contents keep the first by ascending filename with a warning; conflicting
+     * contents
      * throw an {@link IOException} listing every conflicting file.
      */
     public static Path fullAtEpoch(List<ArchiveTarInfo> tars, long epochSeconds) throws IOException {
@@ -159,8 +161,10 @@ public final class ArchiveTarScanner {
                         && info.meta().epoch == epochSeconds)
                 .sorted(Comparator.comparing(ArchiveTarInfo::fileName))
                 .toList();
-        if (matches.isEmpty()) throw new IOException("No full archive for epoch: " + epochSeconds);
-        if (matches.size() == 1) return matches.getFirst().tar();
+        if (matches.isEmpty())
+            throw new IOException("No full archive for epoch: " + epochSeconds);
+        if (matches.size() == 1)
+            return matches.getFirst().tar();
 
         List<String> fileNames = matches.stream().map(ArchiveTarInfo::fileName).toList();
         byte[] baseline = readFullSnapshotBytes(matches.getFirst(), epochSeconds, fileNames);
@@ -192,7 +196,10 @@ public final class ArchiveTarScanner {
         return bytes;
     }
 
-    /** Find a diff archive by target epoch and use the requested base when available. */
+    /**
+     * Find a diff archive by target epoch and use the requested base when
+     * available.
+     */
     public static Path diffAtEpoch(List<ArchiveTarInfo> tars, long baseEpochSeconds, long targetEpochSeconds)
             throws IOException {
         List<ArchiveTarInfo> targetMatches = tars.stream()
@@ -202,15 +209,18 @@ public final class ArchiveTarScanner {
         List<ArchiveTarInfo> baseMatches = targetMatches.stream()
                 .filter(info -> info.meta().baseEpoch == baseEpochSeconds)
                 .toList();
-        if (baseMatches.size() == 1) return baseMatches.getFirst().tar();
-        if (baseMatches.size() > 1) return uniqueTar(baseMatches, "diff", targetEpochSeconds);
+        if (baseMatches.size() == 1)
+            return baseMatches.getFirst().tar();
+        if (baseMatches.size() > 1)
+            return uniqueTar(baseMatches, "diff", targetEpochSeconds);
         // A uniquely identified target with a bad baseline should reach
         // ArchiveRestorePlan, which reports the baseline mismatch explicitly.
         return uniqueTar(targetMatches, "diff", targetEpochSeconds);
     }
 
     private static Path uniqueTar(List<ArchiveTarInfo> matches, String type, long epochSeconds) throws IOException {
-        if (matches.isEmpty()) throw new IOException("No " + type + " archive for epoch: " + epochSeconds);
+        if (matches.isEmpty())
+            throw new IOException("No " + type + " archive for epoch: " + epochSeconds);
         if (matches.size() > 1) {
             throw new IOException("Multiple " + type + " archives for epoch " + epochSeconds + ": "
                     + matches.stream().map(ArchiveTarInfo::fileName).toList());

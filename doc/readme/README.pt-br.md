@@ -2,9 +2,9 @@
 
 [English](../../README.md) | [简体中文](README.zh.md) | [Español](README.es.md) | Português (Brasil) | [Русский](README.ru.md)
 
-FoldBackup é uma ferramenta de backup de mundos para servidores ou clientes Minecraft NeoForge. Ela oferece suporte a backups por snapshots automáticos e manuais, compactação em arquivos (archives), prévias de chunks históricos e restauração (rollback) de chunks.
+FoldBackup é uma ferramenta de backup de mundos para servidores ou clientes Minecraft NeoForge. Ela oferece suporte a `backups por snapshots`, `restauração completa`, `compactação em arquivos (archives)`, `prévias de chunks históricos` e `restauração (rollback) de chunks`.
 
-Os snapshots usam um esquema de deduplicação de conteúdo semelhante ao Git, aprimorado com deduplicação adaptada às características dos salvamentos de Minecraft: cada backup registra apenas arquivos novos e alterados, e os arquivos de região são compactados no formato LRH. Em um servidor de sobrevivência Minecraft 1.21.1 NeoForge com mais de 80 mods, um arquivo compactado criado no nível de compactação 19 pode ter apenas um terço do tamanho original do mundo.
+Os `snapshots` usam um esquema de deduplicação de conteúdo semelhante ao Git, otimizado para as características dos salvamentos de Minecraft: cada backup registra apenas arquivos novos ou alterados, excluindo partes cuja representação binária muda quando o jogo as reescreve sem alterar o conteúdo; os arquivos de região são compactados no formato LRH e os arquivos que não são de região são compactados com Zstd. Em um servidor de sobrevivência Minecraft 1.21.1 NeoForge com mais de 80 mods, usar as configurações padrão economiza, em média, metade do espaço de armazenamento dos snapshots.
 
 O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferramenta independente. Ele fornece uma interface de linha de comando (CLI) e um menu interativo (TUI), permitindo usar seus recursos enquanto o jogo está fechado.
 
@@ -25,6 +25,7 @@ O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferram
 
 - **Backups online**: Agende backups com base no tempo online dos jogadores, acione-os manualmente ou faça backup do mundo opcionalmente quando o jogo iniciar ou parar.
 - **Backups offline**: Faça backup de mundos usando a TUI ou a CLI sem iniciar o jogo.
+- **Compactação de snapshots**: Os arquivos de região são compactados no formato LRH e os arquivos que não são de região são compactados com Zstd.
 - **Deduplicação de conteúdo**: Conteúdos inalterados não ocupam espaço adicional em um novo snapshot, tratando falhas de correspondência causadas por reordenação de setores de chunks do Minecraft, migração de chunks entre `.mca` e `.mcc`, alterações nos timestamps do cabeçalho de chunks em `.mca` e casos semelhantes.
 - **Gerenciamento de snapshots**: Consulte o resumo de espaço do repositório e o espaço único, compartilhado e recuperável acumulado de cada snapshot, e estime o espaço liberado antes de excluir snapshots.
 - **Limpeza automática**: Oferece suporte à limpeza automática configurável (redução ativa `POWER` / `GFS` e limites de idade, tamanho do repositório e espaço livre), permitindo ativar a proteção de snapshot (`PIN`) em snapshots importantes para isentá-los da limpeza.
@@ -35,8 +36,8 @@ O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferram
 > [!NOTE]
 > **Diferença entre Snapshots e Arquivos (Archives)**:
 >
-> - **Snapshots**: Backups frequentes (automáticos ou manuais) armazenados com deduplicação incremental em um repositório local, usados para restauração rápida, exportação de mundo e recuperação de chunks individuais.
-> - **Arquivos (Archives)**: Arquivos independentes otimizados para altas taxas de compactação (com suporte a arquivos completos e diferenciais), ideais para backups frios externos, sincronização entre máquinas ou distribuição de mundos.
+> - **Snapshots**: Backups frequentes (automáticos ou manuais) armazenados com deduplicação incremental em um repositório local, usados para restauração rápida, exportação de mundo e recuperação de chunks individuais; no nível de compactação padrão 6, sem considerar a deduplicação de conteúdo, o tamanho total de um snapshot completo é de cerca de 40%–50% do salvamento original.
+> - **Arquivos (Archives)**: Arquivos independentes otimizados para altas taxas de compactação, com suporte a arquivos completos e diferenciais; um arquivo diferencial usa um arquivo completo como base e armazena apenas as partes alteradas, alcançando uma taxa de compactação ligeiramente superior à de um arquivo completo; ideais para backups frios externos, sincronização entre máquinas ou distribuição de mundos; no nível de compactação padrão 19, o tamanho de um arquivo completo é de cerca de 30%–40% do salvamento original.
 
 ### LRH e Linear
 

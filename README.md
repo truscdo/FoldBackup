@@ -2,9 +2,9 @@
 
 English | [简体中文](doc/readme/README.zh.md) | [Español](doc/readme/README.es.md) | [Português (Brasil)](doc/readme/README.pt-br.md) | [Русский](doc/readme/README.ru.md)
 
-FoldBackup is a world backup tool for Minecraft NeoForge servers or clients. It supports automatic and manual snapshot backups, archive compression, historical chunk previews, and chunk rollback.
+FoldBackup is a world backup tool for Minecraft NeoForge servers or clients. It supports `snapshot backups`, `full rollback`, `archive compression`, `historical chunk previews`, and `chunk rollback`.
 
-Snapshots use a Git-like content deduplication scheme, enhanced with deduplication tailored to Minecraft save characteristics: each backup records only new and changed files, and Region files are compressed in LRH format. On a Minecraft 1.21.1 NeoForge survival server with more than 80 mods, an archive created at compression level 19 can be as small as one-third of the original world size.
+`Snapshots` use a Git-like content deduplication scheme optimized for Minecraft save characteristics: each backup records only new or changed files, excluding parts whose binary data changes when the game rewrites them without changing the actual content; Region files are compressed in LRH format, and non-region files are compressed with Zstd. On a Minecraft 1.21.1 NeoForge survival server with more than 80 mods, using the default settings saves half the snapshot storage space on average.
 
 The same JAR can be installed as a NeoForge mod or run as a standalone tool. It provides a command-line interface (CLI) and an interactive menu (TUI), so you can use its features while the game is offline.
 
@@ -25,6 +25,7 @@ The same JAR can be installed as a NeoForge mod or run as a standalone tool. It 
 
 - **Online backups**: Schedule backups based on player online time, trigger them manually, or optionally back up the world when the game starts or stops.
 - **Offline backups**: Back up worlds using the TUI or CLI without starting the game.
+- **Snapshot compression**: Region files are compressed in LRH format, and non-region files are compressed with Zstd.
 - **Content deduplication**: Unchanged content takes no additional space in a new snapshot, and it handles deduplication misses caused by Minecraft chunk sector reordering, chunk migration between `.mca` and `.mcc`, `.mca` chunk header timestamp changes, and similar changes.
 - **Snapshot management**: Inspect repository space summaries and each snapshot's unique, shared, and cumulative reclaimable space, and estimate space reclaimed before deleting snapshots.
 - **Automatic cleanup**: Supports configurable automatic cleanup (`POWER` / `GFS` active thinning plus snapshot age, repository size, and free-space limits), and lets you enable snapshot protection (`PIN`) on important snapshots to exempt them from cleanup.
@@ -35,8 +36,8 @@ The same JAR can be installed as a NeoForge mod or run as a standalone tool. It 
 > [!NOTE]
 > **Difference between Snapshots and Archives**:
 >
-> - **Snapshots**: Frequent automatic or manual backups stored with incremental deduplication in a local repository, used for quick rollback, world export, and single-chunk recovery.
-> - **Archives**: Standalone files optimized for high compression ratios (supporting full and differential archives), suitable for off-site cold backups, cross-machine syncing, or world distribution.
+> - **Snapshots**: Frequent automatic or manual backups stored with incremental deduplication in a local repository, used for quick rollback, world export, and single-chunk recovery; at the default compression level 6, without considering content deduplication, the total size of a full snapshot is about 40%–50% of the original world save size.
+> - **Archives**: Standalone files optimized for high compression ratios, supporting full and differential archives; a differential archive uses a full archive as its baseline and stores only the changed parts, achieving a slightly better compression ratio than a full archive; suitable for off-site cold backups, cross-machine syncing, or world distribution; at the default compression level 19, the size of a full archive is about 30%–40% of the original world save size.
 
 ### LRH and Linear
 
