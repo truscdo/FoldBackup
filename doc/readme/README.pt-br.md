@@ -2,11 +2,11 @@
 
 [English](../../README.md) | [简体中文](README.zh.md) | [Español](README.es.md) | Português (Brasil) | [Русский](README.ru.md)
 
-FoldBackup é uma ferramenta de backup de mundos para servidores Minecraft NeoForge. Ela oferece suporte a backups por snapshots automáticos e manuais, compactação em arquivos (archives), prévias de chunks históricos e restauração (rollback) de chunks.
+FoldBackup é uma ferramenta de backup de mundos para servidores ou clientes Minecraft NeoForge. Ela oferece suporte a backups por snapshots automáticos e manuais, compactação em arquivos (archives), prévias de chunks históricos e restauração (rollback) de chunks.
 
 Os snapshots usam um esquema de deduplicação de conteúdo semelhante ao Git, aprimorado com deduplicação adaptada às características dos salvamentos de Minecraft: cada backup registra apenas arquivos novos e alterados, e os arquivos de região são compactados no formato LRH. Em um servidor de sobrevivência Minecraft 1.21.1 NeoForge com mais de 80 mods, um arquivo compactado criado no nível de compactação 19 pode ter apenas um terço do tamanho original do mundo.
 
-O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferramenta independente. Ele fornece uma interface de linha de comando (CLI) e um menu interativo (TUI), permitindo usar seus recursos enquanto o servidor está offline.
+O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferramenta independente. Ele fornece uma interface de linha de comando (CLI) e um menu interativo (TUI), permitindo usar seus recursos enquanto o jogo está fechado.
 
 - **Ambiente**: Compilações específicas por versão: cada JAR é destinado à sua versão específica do Minecraft.
 
@@ -23,7 +23,7 @@ O mesmo JAR pode ser instalado como um mod NeoForge ou executado como uma ferram
 
 ## Recursos
 
-- **Backups online**: Agende backups com base no tempo online dos jogadores, acione-os manualmente ou faça backup do mundo opcionalmente quando o servidor iniciar ou parar.
+- **Backups online**: Agende backups com base no tempo online dos jogadores, acione-os manualmente ou faça backup do mundo opcionalmente quando o jogo iniciar ou parar.
 - **Backups offline**: Faça backup de mundos usando a TUI ou a CLI sem iniciar o jogo.
 - **Deduplicação de conteúdo**: Conteúdos inalterados não ocupam espaço adicional em um novo snapshot, tratando falhas de correspondência causadas por reordenação de setores de chunks do Minecraft, migração de chunks entre `.mca` e `.mcc`, alterações nos timestamps do cabeçalho de chunks em `.mca` e casos semelhantes.
 - **Gerenciamento de snapshots**: Consulte o resumo de espaço do repositório e o espaço único, compartilhado e recuperável acumulado de cada snapshot, e estime o espaço liberado antes de excluir snapshots.
@@ -48,8 +48,8 @@ O FoldBackup também introduz o formato LRHD para registrar diferenças de chunk
 
 ### Criar um Backup
 
-1. Coloque o JAR do FoldBackup no diretório `mods/` do servidor NeoForge.
-2. Inicie o servidor e aguarde o carregamento do mundo e a inicialização do FoldBackup.
+1. Coloque o JAR do FoldBackup no diretório `mods/` do servidor ou cliente singleplayer NeoForge.
+2. Inicie o jogo, carregue o mundo e aguarde a inicialização do FoldBackup.
 3. No jogo, execute os seguintes comandos com nível de permissão 2 ou superior:
 
    ```text
@@ -59,7 +59,7 @@ O FoldBackup também introduz o formato LRHD para registrar diferenças de chunk
 
    No modo singleplayer, o anfitrião do mundo pode usar esses comandos mesmo com os comandos (cheats) desativados. Outros jogadores que entrarem via LAN não podem usá-los.
 
-Por padrão, os backups são armazenados em `foldbackups/` no diretório de trabalho do servidor e podem ser alterados com `general.backupPath`. Um servidor dedicado usa esse diretório diretamente como repositório, enquanto o singleplayer usa `foldbackups/<nome-da-pasta-do-mundo>` para que cada mundo mantenha seu próprio repositório.
+Por padrão, os backups são armazenados em `foldbackups/` no diretório de trabalho do jogo e podem ser alterados com `general.backupPath`. Um servidor dedicado usa esse diretório diretamente como repositório, enquanto o singleplayer usa `foldbackups/<nome-da-pasta-do-mundo>` para que cada mundo mantenha seu próprio repositório.
 
 Os backups automáticos ficam ativados por padrão. O intervalo conta o tempo acumulado enquanto há jogadores online. Backups manuais também estão sujeitos ao intervalo mínimo entre backups; use `/foldbackup backup --force` para ignorá-lo.
 
@@ -80,7 +80,7 @@ Mesmo sem instalar o mod no jogo, você pode criar snapshots offline para salvam
 >
 > Os parâmetros padrão dos comandos assumem que o diretório atual é o diretório do repositório do mundo de destino (`foldbackups/` em um servidor dedicado e `foldbackups/<nome-da-pasta-do-mundo>` no singleplayer). Se executá-los de outro local, ajuste os parâmetros correspondentes.
 
-**Antes de fazer um backup offline, pare o servidor ou saia do mundo singleplayer.**
+**Antes de fazer um backup offline, feche o jogo ou saia do mundo salvo atual.**
 
 **Criar um snapshot com a CLI:**
 
@@ -212,7 +212,7 @@ Para restaurar um chunk no jogo, use `/foldbackup rollback chunk from <snapshot-
 >
 > Os parâmetros padrão dos comandos assumem que o diretório atual é o diretório do repositório do mundo de destino (`foldbackups/` em um servidor dedicado e `foldbackups/<nome-da-pasta-do-mundo>` no singleplayer). Se executá-los de outro local, ajuste os parâmetros correspondentes.
 
-**Pare o servidor antes de realizar uma restauração offline.**
+**Feche o jogo ou saia do mundo salvo atual antes de realizar uma restauração offline.**
 
 Liste os snapshots:
 
@@ -259,7 +259,7 @@ java -jar ../../mods/foldbackup-<version>.jar tui
 No menu, selecione "2. Export snapshot as world save" e siga as instruções para escolher um snapshot, exportar como diretório ou ZIP e definir o caminho de saída. Pressione Enter para aceitar o caminho padrão (`world-export/<snapshot-id>`, ou o mesmo nome com `.zip` para um arquivo ZIP).
 
 > [!IMPORTANT]
-> **Pare o servidor primeiro** antes de exportar para o diretório de um mundo ativo para restaurá-lo.
+> **Feche o jogo ou saia do mundo salvo atual primeiro** antes de exportar para o diretório de um mundo ativo para restaurá-lo.
 
 Ao exportar para um diretório, o destino pode ser um mundo salvo existente: o FoldBackup atualiza apenas os arquivos diferentes do snapshot e ignora os arquivos idênticos. Antes de exportar é feita uma verificação; após a verificação, escolha "1 = overwrite" para manter no destino os arquivos que o snapshot não contém, ou "2 = delete extra" para removê-los e deixar o destino exatamente igual ao snapshot. No prompt de número de threads, basta pressionar Enter para aceitar o padrão.
 
@@ -284,7 +284,7 @@ Sempre que um novo snapshot é salvo, a limpeza automática executa primeiro a *
 Por padrão, `retention.thinning.mode = "OFF"`, desativando a redução ativa. Se quiser reduzir a densidade dos snapshots mais antigos e reservar espaço para os recentes, defina o modo como `POWER` ou `GFS`:
 
 - **`POWER` (Platô suave + redução por intervalo mínimo em lei de potência)**: Mantém os snapshots quase intactos na janela inicial do platô (padrão `d0 = 2.0` dias) e depois remove suavemente os snapshots intermediários mais aglomerados conforme uma lei de potência à medida que envelhecem; além dos `keepRecentSnapshots` snapshots mais recentes e dos snapshots com `PIN`, também preserva o snapshot histórico mais antigo como âncora.
-- **`GFS` (Retenção multinível por hora / dia / semana / mês, estratégia avô-pai-filho)**: Divide o tempo em horas naturais, dias naturais, semanas naturais (com início na segunda-feira) e meses naturais no fuso horário local do servidor, mantendo as N **horas, dias, semanas ou meses mais recentes que realmente tenham snapshots** (**apenas 1 snapshot mais recente por período**). Períodos ociosos sem snapshots são ignorados automaticamente sem gastar cota; qualquer snapshot não selecionado por nenhum nível e sem proteção é limpo.
+- **`GFS` (Retenção multinível por hora / dia / semana / mês, estratégia avô-pai-filho)**: Divide o tempo em horas naturais, dias naturais, semanas naturais (com início na segunda-feira) e meses naturais no fuso horário local do jogo, mantendo as N **horas, dias, semanas ou meses mais recentes que realmente tenham snapshots** (**apenas 1 snapshot mais recente por período**). Períodos ociosos sem snapshots são ignorados automaticamente sem gastar cota; qualquer snapshot não selecionado por nenhum nível e sem proteção é limpo.
 
 Ambos os modos compartilham `keepRecentSnapshots` para proteger snapshots recentes por quantidade (padrão `64`, equivalente a cerca de 32 horas de jogo no intervalo online padrão de 30 minutos); assim, mesmo que ninguém entre por vários dias, o primeiro backup no retorno não reduzirá imediatamente os snapshots detalhados da sessão anterior. O snapshot recém-criado e todos os snapshots com proteção (`PIN`) ativada ficam sempre isentos da redução ativa.
 
@@ -406,12 +406,12 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 
 ## Principais Opções de Configuração
 
-O arquivo de configuração fica localizado em `config/foldbackup-server.toml` no diretório de trabalho por padrão. Os nomes na tabela usam o formato `grupo.chave`.
+O arquivo de configuração fica localizado em `config/foldbackup-server.toml` no diretório de trabalho por padrão (clientes singleplayer e servidores dedicados usam esse mesmo nome de arquivo). Os nomes na tabela usam o formato `grupo.chave`.
 
 | Opção | Padrão | Descrição |
 | --- | --- | --- |
 | `general.enabled` | `true` | Ativar backups automáticos (agendados, ao iniciar e ao desligar; os comandos manuais `/foldbackup backup` continuam disponíveis) |
-| `general.backupPath` | `./foldbackups` | Raiz de backups relativa ao diretório de trabalho do servidor; caminhos absolutos também são suportados. Um servidor dedicado a utiliza como repositório; o singleplayer cria um repositório por pasta de mundo dentro dela |
+| `general.backupPath` | `./foldbackups` | Raiz de backups relativa ao diretório de trabalho do jogo; caminhos absolutos também são suportados. Um servidor dedicado a utiliza como repositório; o singleplayer cria um repositório por pasta de mundo dentro dela |
 | `general.compressionLevel` | `6` | Nível de compactação Zstd, de 1 a 22 |
 | `scheduling.intervalMinutes` | `30` | Tempo acumulado com jogadores online entre backups automáticos, em minutos |
 | `scheduling.minIntervalMinutes` | `10` | Tempo mínimo de relógio entre backups, em minutos |

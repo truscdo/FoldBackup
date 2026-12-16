@@ -15,7 +15,7 @@ import java.util.*;
 /**
  * Coordinates chunk-level rollback from a backup snapshot.
  * <p>
- * Offline only: the server must be stopped. Minecraft's world session lock is
+ * Offline only: the game must be stopped. Minecraft's world session lock is
  * held while preparing and writing block and entity region files.
  * <p>
  * The rollback works by:

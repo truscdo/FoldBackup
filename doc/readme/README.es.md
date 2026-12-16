@@ -2,11 +2,11 @@
 
 [English](../../README.md) | [简体中文](README.zh.md) | Español | [Português (Brasil)](README.pt-br.md) | [Русский](README.ru.md)
 
-FoldBackup es una herramienta de copias de seguridad de mundos para servidores de Minecraft con NeoForge. Admite copias de seguridad por instantáneas automáticas y manuales, compresión en archivos de respaldo, vistas previas de chunks históricos y restauración de chunks.
+FoldBackup es una herramienta de copias de seguridad de mundos para servidores o clientes de Minecraft con NeoForge. Admite copias de seguridad por instantáneas automáticas y manuales, compresión en archivos de respaldo, vistas previas de chunks históricos y restauración de chunks.
 
 Las instantáneas utilizan un esquema de deduplicación de contenido similar a Git, ampliado con deduplicación adaptada a las características de las partidas guardadas de Minecraft: cada copia de seguridad registra únicamente los archivos nuevos y modificados, y los archivos de región se comprimen en formato LRH. En un servidor de supervivencia de Minecraft 1.21.1 con NeoForge y más de 80 mods, un archivo comprimido creado con el nivel de compresión 19 puede ocupar tan solo un tercio del tamaño original del mundo.
 
-El mismo archivo JAR puede instalarse como un mod de NeoForge o ejecutarse como una herramienta independiente. Ofrece una interfaz de línea de comandos (CLI) y un menú interactivo (TUI) para poder usar sus funciones mientras el servidor está apagado.
+El mismo archivo JAR puede instalarse como un mod de NeoForge o ejecutarse como una herramienta independiente. Ofrece una interfaz de línea de comandos (CLI) y un menú interactivo (TUI) para poder usar sus funciones mientras el juego está cerrado.
 
 - **Entorno**: Compilaciones específicas por versión: cada JAR está destinado a su versión concreta de Minecraft.
 
@@ -23,7 +23,7 @@ El mismo archivo JAR puede instalarse como un mod de NeoForge o ejecutarse como 
 
 ## Características
 
-- **Copias de seguridad en línea**: Programa copias de seguridad basadas en el tiempo con jugadores conectados, inícialas manualmente o realiza copias opcionales al iniciar o detener el servidor.
+- **Copias de seguridad en línea**: Programa copias de seguridad basadas en el tiempo con jugadores conectados, inícialas manualmente o realiza copias opcionales al iniciar o detener el juego.
 - **Copias de seguridad sin conexión**: Crea copias de seguridad de mundos con la TUI o la CLI sin iniciar el juego.
 - **Deduplicación de contenido**: El contenido sin cambios no ocupa espacio adicional en una nueva instantánea, y maneja los fallos de coincidencia provocados por la reordenación de sectores de chunks en Minecraft, la migración de chunks entre `.mca` y `.mcc`, los cambios en las marcas de tiempo de la cabecera de chunks de `.mca` y casos similares.
 - **Gestión de instantáneas**: Consulta el resumen de espacio del repositorio y el espacio único, compartido y recuperable acumulado de cada instantánea, y estima el espacio liberado antes de eliminar instantáneas.
@@ -48,8 +48,8 @@ FoldBackup también introduce el formato LRHD para registrar diferencias de chun
 
 ### Crear una copia de seguridad
 
-1. Coloca el archivo JAR de FoldBackup en el directorio `mods/` del servidor NeoForge.
-2. Inicia el servidor y espera a que el mundo se cargue y FoldBackup se inicialice.
+1. Coloca el archivo JAR de FoldBackup en el directorio `mods/` del servidor o cliente para un jugador de NeoForge.
+2. Inicia el juego, carga el mundo y espera a que FoldBackup se inicialice.
 3. Dentro del juego, ejecuta los siguientes comandos con nivel de permisos 2 o superior:
 
    ```text
@@ -59,7 +59,7 @@ FoldBackup también introduce el formato LRHD para registrar diferencias de chun
 
    En el modo de un jugador, el anfitrión del mundo puede usar estos comandos aunque los trucos estén desactivados. Otros jugadores que se unan por LAN no podrán usarlos.
 
-De forma predeterminada, las copias de seguridad se guardan en `foldbackups/` dentro del directorio de trabajo del servidor y puedes cambiarlo con `general.backupPath`. Un servidor dedicado usa este directorio directamente como repositorio, mientras que en un jugador se utiliza `foldbackups/<nombre-de-carpeta-del-mundo>` para que cada mundo mantenga su propio repositorio.
+De forma predeterminada, las copias de seguridad se guardan en `foldbackups/` dentro del directorio de trabajo del juego y puedes cambiarlo con `general.backupPath`. Un servidor dedicado usa este directorio directamente como repositorio, mientras que en un jugador se utiliza `foldbackups/<nombre-de-carpeta-del-mundo>` para que cada mundo mantenga su propio repositorio.
 
 Las copias de seguridad automáticas están activadas por defecto. El intervalo contabiliza el tiempo acumulado mientras hay jugadores conectados. Las copias manuales también están sujetas al intervalo mínimo entre copias; usa `/foldbackup backup --force` para omitirlo.
 
@@ -80,7 +80,7 @@ Incluso sin instalar el mod en el juego, puedes crear instantáneas sin conexió
 >
 > Los parámetros predeterminados de los comandos asumen que el directorio actual es el directorio del repositorio del mundo de destino (`foldbackups/` en un servidor dedicado y `foldbackups/<nombre-de-carpeta-del-mundo>` en un jugador). Si los ejecutas desde otra ubicación, ajusta los parámetros correspondientes.
 
-**Antes de crear una copia de seguridad sin conexión debes detener el servidor o salir del mundo de un jugador.**
+**Antes de crear una copia de seguridad sin conexión debes cerrar el juego o salir de la partida guardada actual.**
 
 **Crear una instantánea con la CLI:**
 
@@ -212,7 +212,7 @@ Para restaurar un chunk dentro del juego, usa `/foldbackup rollback chunk from <
 >
 > Los parámetros predeterminados de los comandos asumen que el directorio actual es el directorio del repositorio del mundo de destino (`foldbackups/` en un servidor dedicado y `foldbackups/<nombre-de-carpeta-del-mundo>` en un jugador). Si los ejecutas desde otra ubicación, ajusta los parámetros correspondientes.
 
-**Detén el servidor antes de realizar una restauración sin conexión.**
+**Cierra el juego o sal de la partida guardada actual antes de realizar una restauración sin conexión.**
 
 Listar las instantáneas:
 
@@ -259,7 +259,7 @@ java -jar ../../mods/foldbackup-<version>.jar tui
 En el menú, selecciona "2. Export snapshot as world save" y sigue las indicaciones para elegir una instantánea, exportar como directorio o ZIP y la ruta de salida. Pulsa Intro para aceptar la ruta por defecto (`world-export/<snapshot-id>`, o el mismo nombre con `.zip` para un ZIP).
 
 > [!IMPORTANT]
-> **Detén primero el servidor** antes de exportar sobre el directorio de un mundo activo para restaurarlo.
+> **Cierra el juego o sal de la partida guardada actual primero** antes de exportar sobre el directorio de un mundo activo para restaurarlo.
 
 Al exportar a un directorio, el destino puede ser una partida guardada existente: FoldBackup actualiza solo los archivos que difieren de la instantánea y omite los archivos idénticos. Antes de exportar se realiza una comprobación; tras la comprobación, elige "1 = overwrite" para conservar los archivos del destino que no estén en la instantánea, o "2 = delete extra" para eliminarlos y dejar el destino exactamente igual que la instantánea. En la solicitud del número de hilos puedes pulsar Intro para usar el valor predeterminado.
 
@@ -284,7 +284,7 @@ Cada vez que se guarda una nueva instantánea, la limpieza automática ejecuta p
 De forma predeterminada, `retention.thinning.mode = "OFF"`, por lo que no se realiza reducción activa. Si deseas reducir la densidad de las instantáneas antiguas y reservar espacio para las recientes, establece el modo en `POWER` o `GFS`:
 
 - **`POWER` (meseta suave + reducción por intervalo mínimo con ley de potencias)**: Mantiene casi todas las instantáneas dentro de la ventana inicial (por defecto `d0 = 2.0` días) y, conforme aumenta su antigüedad, elimina suavemente las instantáneas intermedias más densas según una ley de potencias; además de las `keepRecentSnapshots` instantáneas más recientes y las instantáneas con `PIN`, también conserva la instantánea histórica más antigua como punto de anclaje.
-- **`GFS` (retención multinivel por hora / día / semana / mes, estrategia abuelo-padre-hijo)**: Divide el tiempo en horas naturales, días naturales, semanas naturales (con inicio en lunes) y meses naturales según la zona horaria local del servidor, conservando las últimas N **horas, días, semanas o meses que realmente tengan instantáneas** (**solo la 1 instantánea más reciente por período**). Los períodos de inactividad sin instantáneas se omiten automáticamente sin consumir cuota; cualquier instantánea no seleccionada por ningún nivel y sin protección se elimina.
+- **`GFS` (retención multinivel por hora / día / semana / mes, estrategia abuelo-padre-hijo)**: Divide el tiempo en horas naturales, días naturales, semanas naturales (con inicio en lunes) y meses naturales según la zona horaria local del juego, conservando las últimas N **horas, días, semanas o meses que realmente tengan instantáneas** (**solo la 1 instantánea más reciente por período**). Los períodos de inactividad sin instantáneas se omiten automáticamente sin consumir cuota; cualquier instantánea no seleccionada por ningún nivel y sin protección se elimina.
 
 Ambos modos comparten `keepRecentSnapshots` para proteger las instantáneas recientes por cantidad (por defecto `64`, lo que equivale aproximadamente a las últimas 32 horas de juego con el intervalo en línea predeterminado de 30 minutos); así, aunque pasen varios días sin jugadores conectados, la primera copia al volver no reducirá de inmediato las instantáneas detalladas de la sesión anterior. La instantánea recién creada y todas las instantáneas con protección (`PIN`) activada quedan siempre exentas de la reducción activa.
 
@@ -406,12 +406,12 @@ Stored: 601.0M (Unique: 350.0M + Shared: 250.0M [All: 50.0M], index: 1.0M) | Log
 
 ## Opciones clave de configuración
 
-El archivo de configuración se encuentra por defecto en `config/foldbackup-server.toml` dentro del directorio de trabajo. Los nombres de la tabla usan el formato `grupo.clave`.
+El archivo de configuración se encuentra por defecto en `config/foldbackup-server.toml` dentro del directorio de trabajo (tanto los clientes para un jugador como los servidores dedicados usan este nombre de archivo). Los nombres de la tabla usan el formato `grupo.clave`.
 
 | Opción | Valor por defecto | Descripción |
 | --- | --- | --- |
 | `general.enabled` | `true` | Activar las copias de seguridad automáticas (programadas, al iniciar y al detener; los comandos manuales `/foldbackup backup` siguen disponibles) |
-| `general.backupPath` | `./foldbackups` | Raíz de copias relativa al directorio de trabajo del servidor; también admite rutas absolutas. Un servidor dedicado la usa como repositorio; en un jugador se crea un repositorio por cada carpeta de mundo dentro de ella |
+| `general.backupPath` | `./foldbackups` | Raíz de copias relativa al directorio de trabajo del juego; también admite rutas absolutas. Un servidor dedicado la usa como repositorio; en un jugador se crea un repositorio por cada carpeta de mundo dentro de ella |
 | `general.compressionLevel` | `6` | Nivel de compresión Zstd, de 1 a 22 |
 | `scheduling.intervalMinutes` | `30` | Tiempo acumulado con jugadores conectados entre copias automáticas, en minutos |
 | `scheduling.minIntervalMinutes` | `10` | Tiempo real mínimo entre copias de seguridad, en minutos |

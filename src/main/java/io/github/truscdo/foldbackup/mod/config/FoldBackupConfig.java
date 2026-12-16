@@ -126,10 +126,10 @@ public class FoldBackupConfig {
                                                 + "0 disables the check.")
                                 .defineInRange("savePauseStallSeconds", 300, 0, 86400);
                 backupOnStart = builder
-                                .comment("Run a backup when the server starts")
+                                .comment("Run a backup when the game starts")
                                 .define("backupOnStart", false);
                 backupOnStop = builder
-                                .comment("Run a backup when the server stops")
+                                .comment("Run a backup when the game stops")
                                 .define("backupOnStop", false);
                 builder.pop();
 
